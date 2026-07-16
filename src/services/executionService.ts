@@ -110,7 +110,14 @@ export const generateExecutionSchedule = async (campaignId: string) => {
         });
     }
 
-    // 4. Insert into Supabase
+    // 4. Insert into Supabase. Clear any previous schedule first so a retried
+    // launch can't duplicate entries.
+    const { error: clearError } = await supabase
+        .from('execution_schedule')
+        .delete()
+        .eq('campaign_id', campaignId);
+    if (clearError) throw new Error(`Failed to reset schedule: ${clearError.message}`);
+
     if (scheduleEntries.length > 0) {
         const { error: insertError } = await supabase
             .from('execution_schedule')
@@ -138,32 +145,50 @@ export const generateExecutionSchedule = async (campaignId: string) => {
     return { success: true, entryCount: scheduleEntries.length };
 };
 
+export interface WebhookResult {
+    success: boolean;
+    /** True when no delivery webhook is configured on this install. */
+    notConfigured?: boolean;
+    /** True when the result came from the demo-mode simulation, not a real send. */
+    simulated?: boolean;
+    error?: string;
+}
+
+/** True when a delivery integration (n8n) is configured for the given action. */
+export const isDeliveryConfigured = (action: 'campaign_launched' | 'send_test'): boolean => {
+    const url = action === 'campaign_launched' ? WEBHOOK_LAUNCH_URL : WEBHOOK_TEST_EMAIL_URL;
+    return Boolean(url && url !== 'placeholder');
+};
+
 /**
- * Triggers a webhook with simulation fallback.
+ * Triggers a delivery webhook. Honest by design: if no webhook is configured
+ * (or the call fails), the caller gets success:false — nothing is simulated
+ * for real campaigns. Demo campaigns keep the simulated launch experience.
  */
-export const triggerWebhook = async (action: 'campaign_launched' | 'send_test', payload: Record<string, unknown>) => {
+export const triggerWebhook = async (action: 'campaign_launched' | 'send_test', payload: Record<string, unknown>): Promise<WebhookResult> => {
     let url = '';
 
     if (action === 'campaign_launched') url = WEBHOOK_LAUNCH_URL;
     if (action === 'send_test') url = WEBHOOK_TEST_EMAIL_URL;
 
-    // Check if URL is configured
+    const campaignId = String(payload.campaign_id ?? '');
+    const isDemoCampaign = campaignId.startsWith('demo-');
+
     if (!url || url === 'placeholder' || url === '') {
-        console.warn(`[Simulation Mode] Webhook for ${action} not configured. Simulating execution...`);
-
-        // Short delay for feel
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        // If launching, simulate Day 1 execution with visible animation
-        if (action === 'campaign_launched') {
-            // Don't await — let it run in background so the UI can transition first
-            simulateDay1Execution(payload.campaign_id as string);
+        if (isDemoCampaign) {
+            // Demo mode keeps the animated launch simulation.
+            await new Promise(resolve => setTimeout(resolve, 500));
+            if (action === 'campaign_launched') {
+                simulateDay1Execution(campaignId);
+            }
+            return { success: true, simulated: true };
         }
 
+        console.warn(`[executionService] No webhook configured for ${action} — nothing will be sent.`);
         return {
-            success: true,
-            simulated: true,
-            message: 'Execution simulated (n8n not connected)'
+            success: false,
+            notConfigured: true,
+            error: 'No delivery integration is connected on this install.'
         };
     }
 
@@ -175,107 +200,30 @@ export const triggerWebhook = async (action: 'campaign_launched' | 'send_test', 
         });
 
         if (!response.ok) {
-            throw new Error(`Webhook failed: ${response.statusText}`);
+            throw new Error(`Webhook failed: HTTP ${response.status} ${response.statusText}`);
         }
 
-        return await response.json();
+        await response.json().catch(() => null); // body is optional
+        return { success: true };
     } catch (error) {
         console.error('Webhook trigger error:', error);
-        console.warn('Network call failed, falling back to simulated success for demo purposes.');
-        return { success: true, simulated: true, error: String(error) };
+        return {
+            success: false,
+            error: error instanceof Error ? error.message : String(error)
+        };
     }
 };
 
 /**
- * Simulates the execution of Day 1 tasks for a campaign.
- * Updates status from 'scheduled' → 'in_progress' (visible on UI) → 'completed'.
- * Each task spends time in 'in_progress' so the user can SEE the blue progress bar.
+ * Demo-only launch simulation. Real campaigns never reach this — triggerWebhook
+ * only calls it for demo campaign ids, and it never writes to the database.
+ * (The old version wrote fake 'sent' statuses to real campaigns; that path is gone.)
  */
 const simulateDay1Execution = async (campaignId: string) => {
-    // DEMO MODE BYPASS
-    if (campaignId === 'demo-campaign-001') {
-        console.log(`[Demo Simulation] Starting Day 1 execution for ${campaignId}`);
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        console.log(`[Demo Simulation] Day 1 completed (mock).`);
-        return;
-    }
-
-    console.log(`[Simulation] Starting Day 1 execution for ${campaignId}`);
-
-    // Small initial delay to let the UI transition to the Campaign Live tab
+    if (!campaignId.startsWith('demo-')) return;
+    console.log(`[Demo Simulation] Starting Day 1 execution for ${campaignId}`);
     await new Promise(resolve => setTimeout(resolve, 2000));
-
-    // 1. Get Day 1 tasks
-    const { data: tasks } = await supabase
-        .from('execution_schedule')
-        .select('*')
-        .eq('campaign_id', campaignId)
-        .eq('scheduled_day', 1)
-        .eq('status', 'scheduled');
-
-    if (!tasks || tasks.length === 0) return;
-
-    // 2. Process each task one by one with visible in_progress state
-    for (const task of tasks) {
-        // Mark as In Progress — this triggers the blue pulsing bar on the dashboard
-        await supabase
-            .from('execution_schedule')
-            .update({
-                status: 'in_progress',
-                started_at: new Date().toISOString(),
-                recipients_sent: 0
-            })
-            .eq('id', task.id);
-
-        console.log(`[Simulation] Task ${task.channel} now IN PROGRESS`);
-
-        // Simulate incremental progress (if there are recipients)
-        const total = task.recipients_total || 1;
-        const steps = Math.min(total, 5); // Max 5 incremental updates
-        const perStep = Math.ceil(total / steps);
-
-        for (let i = 1; i <= steps; i++) {
-            await new Promise(resolve => setTimeout(resolve, 1500)); // 1.5s between updates
-
-            const sent = Math.min(i * perStep, total);
-            await supabase
-                .from('execution_schedule')
-                .update({ recipients_sent: sent })
-                .eq('id', task.id);
-
-            console.log(`[Simulation] ${task.channel} progress: ${sent}/${total}`);
-        }
-
-        // Final delay before completing
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-        // Mark as Completed
-        await supabase
-            .from('execution_schedule')
-            .update({
-                status: 'completed',
-                completed_at: new Date().toISOString(),
-                recipients_sent: task.recipients_total,
-                recipients_failed: 0
-            })
-            .eq('id', task.id);
-
-        console.log(`[Simulation] Task ${task.channel} COMPLETED`);
-
-        // Log entry
-        await supabase.from('campaign_logs').insert({
-            campaign_id: campaignId,
-            channel: task.channel,
-            action: task.channel === 'instagram' ? 'posted' : 'sent',
-            recipient: 'Simulated Batch',
-            status_details: 'Simulated execution completed'
-        });
-
-        // Brief pause before next task
-        await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    console.log(`[Simulation] Day 1 execution finished.`);
+    console.log(`[Demo Simulation] Day 1 completed (mock).`);
 };
 
 export const pauseCampaign = async (campaignId: string) => {

@@ -431,7 +431,7 @@ Generate the tone preview samples now.`;
                         </div>
                         <div className="p-5">
                             <div className="aspect-square bg-gradient-to-br from-pink-900/30 to-purple-900/30 rounded-lg mb-4 flex items-center justify-center text-gray-400 text-xs text-center p-4 border border-pink-500/20 border-dashed">
-                                <span className="opacity-70">Image / Video Placeholder<br />(Visuals generated in Session 3)</span>
+                                <span className="opacity-70">Image placeholder<br />(visuals are created when your full campaign is generated)</span>
                             </div>
                             <div className="mb-2">
                                 <span className="text-[10px] uppercase font-bold text-pink-400/70 tracking-wider mr-2">{previewData.sample_social_post.post_type.replace('_', ' ')}</span>

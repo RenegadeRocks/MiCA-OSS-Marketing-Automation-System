@@ -307,18 +307,25 @@ CREATE POLICY "auth can update campaign assets" ON storage.objects
     USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'))
     WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
 
--- Private buckets (read + write for authenticated users only)
+-- Private buckets: each user can only touch files inside their own folder.
+-- The app uploads to '<user_id>/<timestamp>.<ext>', and these policies enforce
+-- that folder convention — user A cannot list, read, or delete user B's
+-- uploaded contact lists or product documents.
+--
+-- NOTE FOR EXISTING INSTALLS: if you applied an older schema.sql (which
+-- granted every logged-in user access to the whole bucket), re-running just
+-- this block in the SQL Editor replaces the old policies with the safe ones.
 DROP POLICY IF EXISTS "auth can manage customer documents" ON storage.objects;
 CREATE POLICY "auth can manage customer documents" ON storage.objects
     FOR ALL TO authenticated
-    USING (bucket_id = 'customer-documents')
-    WITH CHECK (bucket_id = 'customer-documents');
+    USING (bucket_id = 'customer-documents' AND (storage.foldername(name))[1] = auth.uid()::text)
+    WITH CHECK (bucket_id = 'customer-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
 
 DROP POLICY IF EXISTS "auth can manage product documents" ON storage.objects;
 CREATE POLICY "auth can manage product documents" ON storage.objects
     FOR ALL TO authenticated
-    USING (bucket_id = 'product-documents')
-    WITH CHECK (bucket_id = 'product-documents');
+    USING (bucket_id = 'product-documents' AND (storage.foldername(name))[1] = auth.uid()::text)
+    WITH CHECK (bucket_id = 'product-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
 
 -- ============================================================================
 -- Done. Tables, indexes, RLS, and Storage all set up.

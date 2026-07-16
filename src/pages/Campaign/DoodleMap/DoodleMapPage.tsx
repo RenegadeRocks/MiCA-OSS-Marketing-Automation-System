@@ -1,11 +1,12 @@
 import React, { useState, useCallback, useRef, useLayoutEffect } from 'react';
-import { Clapperboard } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Clapperboard, AlertTriangle, KeyRound } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../../context/AuthContext';
 import { useAnimationContext } from '../../../context/AnimationContext';
 import { useEyeballMood } from '../../../contexts/EyeballMoodContext';
 import { supabase } from '../../../lib/supabase';
+import { hasApiKey } from '../../../lib/apiKeys';
 import { Navbar } from '../../../components/Navbar';
 import DoodleCanvas from './DoodleCanvas';
 import { MICA_ORANGE, STEP_TOTAL } from './constants';
@@ -48,8 +49,13 @@ const DoodleMapPage: React.FC = () => {
   const [finished, setFinished] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [uploadWarning, setUploadWarning] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isCustomerDataUploading, setIsCustomerDataUploading] = useState(false);
+
+  // The one key MiCA actually needs. Checked up front so nobody fills in all
+  // twelve steps only to hit a missing-key error at generation time.
+  const missingTextKey = !DEMO_MODE_ENABLED() && !hasApiKey('OPENROUTER_API_KEY');
 
   const showNode = useCallback((nodeId: string, edgeId?: string) => {
     setVisibleNodes((prev) => new Set([...prev, nodeId]));
@@ -223,16 +229,18 @@ const DoodleMapPage: React.FC = () => {
       const { error } = await supabase.storage
         .from('product-documents')
         .upload(path, file);
-      if (error) {
-        console.error('File upload failed:', error);
-        return;
-      }
+      if (error) throw error;
       setValues((prev) => ({
         ...prev,
         attachedDocUrl: path,
       }));
     } catch (err) {
       console.error('File upload error:', err);
+      // Don't silently pretend the file was attached — clear the name and say so.
+      setValues((prev) => ({ ...prev, attachedDocName: '', attachedDocUrl: '' }));
+      setUploadWarning(
+        `We couldn't attach "${file.name}" — the campaign will be created without it. You can continue anyway.`
+      );
     } finally {
       setIsUploading(false);
     }
@@ -252,7 +260,14 @@ const DoodleMapPage: React.FC = () => {
       const { error } = await supabase.storage
         .from('customer-documents')
         .upload(path, file);
-      if (!error) setValues(prev => ({ ...prev, customerDataUrl: path }));
+      if (error) throw error;
+      setValues(prev => ({ ...prev, customerDataUrl: path }));
+    } catch (err) {
+      console.error('Customer data upload error:', err);
+      setValues(prev => ({ ...prev, customerDataName: '', customerDataUrl: '' }));
+      setUploadWarning(
+        `We couldn't attach "${file.name}" — you can add your contacts later, right before launching the campaign.`
+      );
     } finally {
       setIsCustomerDataUploading(false);
     }
@@ -269,6 +284,14 @@ const DoodleMapPage: React.FC = () => {
       return;
     }
 
+    // Validation and insert failures both return the user to the map with all
+    // their answers intact — never strand them under the loading overlay.
+    const failBack = (message: string) => {
+      setLaunchError(message);
+      setFinished(false);
+      setSubmitting(false);
+    };
+
     if (values.date) {
       const launchDateObj = new Date(values.date);
       launchDateObj.setHours(0, 0, 0, 0);
@@ -276,13 +299,11 @@ const DoodleMapPage: React.FC = () => {
       today.setHours(0, 0, 0, 0);
       const diffDays = Math.ceil((launchDateObj.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
       if (diffDays < 1) {
-        setLaunchError('Launch date must be at least 1 day in the future.');
-        setSubmitting(false);
+        failBack('Your launch date needs to be at least 1 day in the future. Click the date step to change it, then press "Let\'s Go" again.');
         return;
       }
       if (diffDays > 45) {
-        setLaunchError('Launch date must be within 45 days from today.');
-        setSubmitting(false);
+        failBack('Your launch date needs to be within 45 days from today. Click the date step to change it, then press "Let\'s Go" again.');
         return;
       }
     }
@@ -313,7 +334,21 @@ const DoodleMapPage: React.FC = () => {
       }
     } catch (err: unknown) {
       console.error('Failed to create campaign:', err);
-      setLaunchError('Something went wrong. Please try again.');
+      const anyErr = err as { message?: string; code?: string };
+      const message = anyErr?.message || String(err);
+      if (anyErr?.code === 'PGRST205' || message.includes('schema cache') || message.includes('does not exist')) {
+        failBack(
+          "Your database is missing MiCA's tables. Open your Supabase project's SQL Editor, run the supabase/schema.sql file " +
+          "from the MiCA folder (README step 1), then press \"Let's Go\" again — your answers are still here."
+        );
+      } else if (message.includes('Failed to fetch') || message.includes('NetworkError')) {
+        failBack(
+          "Couldn't reach the database. Check your internet connection — and if you set up MiCA yourself, confirm the Supabase " +
+          "URL and key in .env and that your Supabase project isn't paused. Your answers are still here; press \"Let's Go\" to retry."
+        );
+      } else {
+        failBack(`Couldn't create the campaign: ${message}. Your answers are still here — press "Let's Go" to retry.`);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -324,6 +359,7 @@ const DoodleMapPage: React.FC = () => {
       handleLaunch();
       return;
     }
+    setLaunchError(null);
     setFinished(true);
     setMode('generating');
     setEyeballMood('concentrating');
@@ -388,8 +424,67 @@ const DoodleMapPage: React.FC = () => {
           />
           <span>
             <strong style={{ color: MICA_ORANGE }}>You&apos;re in demo mode.</strong>{' '}
-            Feel free to type anything here — the campaign you&apos;ll see is an actual one we generated for the Happiness Program (by Art of Living), recorded so you can preview the full experience without spending API credits. To run a campaign for your own business, turn off demo mode in Settings.
+            Feel free to type anything here — the campaign you&apos;ll see is an actual one we generated for the Happiness Program (by Art of Living), recorded so you can preview the full experience without spending API credits. To run a campaign for your own business, turn off demo mode with the toggle in the bottom-left corner.
           </span>
+        </div>
+      )}
+
+      {!DEMO_MODE_ENABLED() && missingTextKey && (
+        <div
+          ref={demoBannerRef}
+          style={{
+            position: 'fixed',
+            top: 40,
+            left: 0,
+            right: 0,
+            zIndex: 199,
+            background: 'linear-gradient(180deg, rgba(32,22,10,0.94) 0%, rgba(32,22,10,0.82) 100%)',
+            borderBottom: `1px solid ${MICA_ORANGE}88`,
+            color: 'rgba(255, 232, 210, 0.95)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+          }}
+          className="px-4 py-2 text-[12px] sm:text-sm leading-snug flex items-start gap-2.5"
+        >
+          <KeyRound className="shrink-0 mt-[1px]" size={16} style={{ color: MICA_ORANGE }} />
+          <span>
+            <strong style={{ color: MICA_ORANGE }}>One thing before you start:</strong>{' '}
+            MiCA needs your OpenRouter key to write the campaign — without it, generation will fail at the end of these steps.{' '}
+            <Link to="/settings" style={{ color: MICA_ORANGE, textDecoration: 'underline' }}>
+              Add it in Settings
+            </Link>{' '}
+            first (takes a minute), then come back.
+          </span>
+        </div>
+      )}
+
+      {(launchError || uploadWarning) && !finished && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 60,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 210,
+            maxWidth: 620,
+            width: 'calc(100vw - 48px)',
+            background: 'rgba(40,14,10,0.96)',
+            border: '1px solid rgba(255,102,102,0.5)',
+            borderRadius: 12,
+            color: '#ffd9d0',
+            boxShadow: '0 8px 40px rgba(0,0,0,0.5)',
+          }}
+          className="px-4 py-3 text-[13px] leading-relaxed flex items-start gap-2.5"
+        >
+          <AlertTriangle className="shrink-0 mt-[2px]" size={16} style={{ color: '#ff8a7a' }} />
+          <span style={{ flex: 1 }}>{launchError || uploadWarning}</span>
+          <button
+            onClick={() => { setLaunchError(null); setUploadWarning(null); }}
+            aria-label="Dismiss"
+            style={{ color: '#ff8a7a', fontWeight: 700, fontSize: 14, lineHeight: 1, padding: '2px 4px' }}
+          >
+            ✕
+          </button>
         </div>
       )}
 

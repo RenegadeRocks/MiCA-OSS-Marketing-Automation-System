@@ -20,6 +20,7 @@ export const CampaignList: React.FC = () => {
     const { user } = useAuth();
     const [campaigns, setCampaigns] = useState<Campaign[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     useEffect(() => {
         if (user) fetchCampaigns();
@@ -27,6 +28,8 @@ export const CampaignList: React.FC = () => {
     }, [user]);
 
     const fetchCampaigns = async () => {
+        setLoading(true);
+        setLoadError(null);
         try {
             // DEMO MODE CHECK
             if (DEMO_MODE_ENABLED()) {
@@ -53,6 +56,12 @@ export const CampaignList: React.FC = () => {
             setCampaigns(data || []);
         } catch (error) {
             console.error('Error fetching campaigns:', error);
+            // Don't show the "No campaigns yet" empty state for a failed fetch —
+            // that reads as "your campaigns were deleted".
+            setLoadError(
+                "Couldn't load your campaigns. Check your internet connection — and if you set up MiCA yourself, " +
+                "confirm your Supabase settings and that the project isn't paused."
+            );
         } finally {
             setLoading(false);
         }
@@ -92,6 +101,12 @@ export const CampaignList: React.FC = () => {
                 {loading ? (
                     <div className="flex justify-center py-20">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-500"></div>
+                    </div>
+                ) : loadError ? (
+                    <div className="text-center py-20 bg-gray-900/40 backdrop-blur-md border border-red-900/40 rounded-xl animate-fade-in">
+                        <h3 className="text-xl font-bold text-white mb-2">Couldn't load your campaigns</h3>
+                        <p className="text-gray-400 mb-8 max-w-md mx-auto">{loadError}</p>
+                        <Button onClick={fetchCampaigns}>Try Again</Button>
                     </div>
                 ) : campaigns.length === 0 ? (
                     <div className="text-center py-20 bg-gray-900/40 backdrop-blur-md border border-white/5 rounded-xl animate-fade-in shadow-[0_0_20px_rgba(0,0,0,0.5)]">

@@ -26,10 +26,14 @@ function seededWobble(seed: string) {
 }
 
 function getDateBounds() {
+  // Campaigns build up to launch over 1-45 days, so the picker only offers
+  // dates the validator will accept: tomorrow through +45 days.
   const now = new Date();
-  const today = now.toISOString().split('T')[0];
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const today = tomorrow.toISOString().split('T')[0];
   const future = new Date(now);
-  future.setFullYear(future.getFullYear() + 1);
+  future.setDate(future.getDate() + 45);
   const maxDate = future.toISOString().split('T')[0];
   return { today, maxDate };
 }
