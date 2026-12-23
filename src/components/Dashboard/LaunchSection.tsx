@@ -63,6 +63,11 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                 // the user, don't pretend the campaign went out. An unconfigured
                 // webhook is fine: the modal already explained nothing auto-sends.
                 if (!webhookResult.success && !webhookResult.notConfigured) {
+                    // generateExecutionSchedule already marked the campaign live;
+                    // undo that so a reload doesn't show it as launched.
+                    await supabase.from('campaigns')
+                        .update({ status: 'plan_ready', launched_at: null })
+                        .eq('id', campaignId);
                     throw new Error(
                         `Couldn't reach your delivery service (n8n): ${webhookResult.error}. ` +
                         'Nothing was sent — check the webhook and try launching again.'
@@ -237,8 +242,9 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                         </div>
                     )}
 
-                    {/* Optional CSV upload inside dialog */}
-                    {recipientCount === 0 && (
+                    {/* Optional CSV upload inside dialog — only meaningful when
+                        something will actually deliver to those contacts. */}
+                    {recipientCount === 0 && deliveryConfigured && (
                         <div className="border border-indigo-500/20 rounded-xl p-5 mb-6 bg-indigo-500/5">
                             <p className="text-sm text-gray-300 mb-3">
                                 <span className="text-indigo-300 font-medium">Add customer contacts (optional)</span>

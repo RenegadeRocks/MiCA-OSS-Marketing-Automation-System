@@ -3,9 +3,9 @@ import { getApiKey } from '../lib/apiKeys';
 
 // Dev: hit /api/replicate/* (proxied by vite.config.ts to api.replicate.com,
 // because Replicate's API does not allow browser CORS).
-// Production: hits Replicate directly, which requires a reverse-proxy rule on
-// the host (see README deployment notes) — direct browser calls are blocked
-// by Replicate's CORS policy.
+// Production: hits Replicate directly, which Replicate's CORS policy blocks
+// unless the host adds a reverse-proxy rule (not yet provided — see roadmap).
+// Failures are per-post and never block campaign generation.
 const REPLICATE_BASE = import.meta.env.DEV
   ? '/api/replicate'
   : 'https://api.replicate.com/v1';

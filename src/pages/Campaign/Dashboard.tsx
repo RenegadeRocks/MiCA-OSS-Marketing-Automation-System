@@ -127,12 +127,12 @@ export const Dashboard: React.FC = () => {
         let cancelled = false;
         let consecutiveFailures = 0;
 
-        // Staleness cap: HeyGen renders in ~9 minutes. A campaign stuck in
-        // 'generating' for over an hour (e.g. the tab died before the job was
-        // even accepted, or the key vanished) will never finish — mark it
-        // failed so the user gets the recovery UI instead of an eternal timer.
-        const STALE_AFTER_MS = 60 * 60 * 1000;
-        const isStale = () => Boolean(startedAt) && (Date.now() - new Date(startedAt as string).getTime() > STALE_AFTER_MS);
+        // Only a job HeyGen never accepted (no video id — e.g. the tab closed
+        // while the script was still being written) can go stale. Once a video
+        // id exists, HeyGen's status is authoritative: a user returning hours
+        // later must still get their finished video.
+        const STALE_AFTER_MS = 15 * 60 * 1000;
+        const isStale = () => !videoId && Boolean(startedAt) && (Date.now() - new Date(startedAt as string).getTime() > STALE_AFTER_MS);
 
         const markFailed = async (notice: string) => {
             await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaignId);
@@ -144,7 +144,7 @@ export const Dashboard: React.FC = () => {
         const poll = async () => {
             try {
                 if (isStale()) {
-                    await markFailed('The video was still not ready after an hour, so we stopped waiting.');
+                    await markFailed('The video never got started — the page was probably closed before HeyGen accepted the job. Press Try again to start it.');
                     return;
                 }
                 if (videoId) {
@@ -277,11 +277,15 @@ export const Dashboard: React.FC = () => {
         }
         setVideoNotice(null);
         try {
+            // Clear the previous job's id so the poller doesn't re-check the old
+            // failed/cancelled video and flip this new attempt back to failed.
+            const startedAt = new Date().toISOString();
             await supabase.from('campaigns').update({
                 video_status: 'generating',
-                video_started_at: new Date().toISOString(),
+                video_started_at: startedAt,
+                heygen_video_id: null,
             }).eq('id', campaign.id);
-            setCampaign(prev => prev ? { ...prev, video_status: 'generating', video_started_at: new Date().toISOString() } : prev);
+            setCampaign(prev => prev ? { ...prev, video_status: 'generating', video_started_at: startedAt, heygen_video_id: undefined } : prev);
 
             let script = campaign.video_script;
             if (!script) {
@@ -1338,6 +1342,13 @@ export const Dashboard: React.FC = () => {
                         <strong>Images weren't generated for this campaign</strong> because no Replicate key is set.
                         The captions and hashtags below are ready to use as they are — or add a Replicate key on the
                         Settings page and press "Generate Image" on any post.
+                    </div>
+                )}
+                {missingImages && !noImageKey && !DEMO_MODE_ENABLED() && (
+                    <div className="bg-indigo-500/10 border border-indigo-500/20 rounded-lg p-4 mb-6 text-sm text-indigo-200">
+                        <strong>Some posts don't have an image yet</strong> — image generation didn't succeed for them.
+                        Press "Generate Image" on a post to try again; if it keeps failing, check your Replicate key and
+                        credit on the Settings page. The captions and hashtags are ready to use either way.
                     </div>
                 )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

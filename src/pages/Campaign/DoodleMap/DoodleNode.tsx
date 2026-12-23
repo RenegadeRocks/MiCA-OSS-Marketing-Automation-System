@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import { MICA_ORANGE, MICA_ORANGE_GLOW } from './constants';
 import { DEMO_MODE_ENABLED } from '../../../data/demoData';
+import { getDateBounds } from './dateBounds';
 import type { NodeDef, FormValues, NodePosition } from './types';
 
 function clamp(value: number, min: number, max: number): number {
@@ -25,18 +26,6 @@ function seededWobble(seed: string) {
   };
 }
 
-function getDateBounds() {
-  // Campaigns build up to launch over 1-45 days, so the picker only offers
-  // dates the validator will accept: tomorrow through +45 days.
-  const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const today = tomorrow.toISOString().split('T')[0];
-  const future = new Date(now);
-  future.setDate(future.getDate() + 45);
-  const maxDate = future.toISOString().split('T')[0];
-  return { today, maxDate };
-}
 
 function isBudgetValid(val: string): boolean {
   if (!val.trim()) return false;

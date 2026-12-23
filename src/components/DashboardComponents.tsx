@@ -123,7 +123,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 <p className="text-gray-500 text-sm text-center max-w-xs mb-4">
                     {cancelled
                         ? 'Everything else in your campaign is unaffected.'
-                        : 'The rest of your campaign is complete and unaffected. Check your HeyGen key and credits on the Settings page, then try again.'}
+                        : notice
+                            ? `${notice} The rest of your campaign is complete and unaffected.`
+                            : 'The rest of your campaign is complete and unaffected. Check your HeyGen key and credits on the Settings page, then try again.'}
                 </p>
                 {onGenerate && (
                     <button onClick={onGenerate} className="text-sm text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 bg-indigo-500/10 px-4 py-2 rounded-lg hover:bg-indigo-500/20 transition-colors">

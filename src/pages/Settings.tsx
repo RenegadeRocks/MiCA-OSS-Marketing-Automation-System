@@ -58,7 +58,8 @@ const KEY_CONFIGS: KeyConfig[] = [
         description: 'Adds AI-generated images to your Instagram posts. Without it, posts are created with captions and hashtags only — you can add images later.',
         helpUrl: 'https://replicate.com/account/api-tokens',
         test: async (key) => {
-            // Dev: via Vite proxy. Prod: direct (Replicate supports browser CORS).
+            // Dev: via Vite proxy. Prod: direct, which Replicate's CORS policy blocks
+            // unless the host proxies /api/replicate (not yet provided — see roadmap).
             const url = import.meta.env.DEV
                 ? '/api/replicate/account'
                 : 'https://api.replicate.com/v1/account';

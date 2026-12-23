@@ -325,24 +325,17 @@ export const GeneratingCampaign: React.FC = () => {
                 setCompletedSteps(prev => [...prev, 'images']);
             }
 
-            // 5. Avatar video (optional — needs a HeyGen key). Both the script
-            // and the HeyGen job run in the background so a failure in this
-            // garnish step can never break an already-complete campaign.
+            // 5. Avatar video (optional — needs a HeyGen key). Set the status
+            // now so the dashboard shows 'generating' immediately; the paid
+            // HeyGen job itself starts only after finalize succeeds, so a retry
+            // after a late failure can never start (and bill) a second video.
             if (videoEnabled) {
                 goToStep('video');
-                // Set video_status BEFORE firing the background task so the
-                // dashboard sees 'generating' immediately.
                 await supabase.from('campaigns').update({
                     video_status: 'generating',
                     video_started_at: new Date().toISOString(),
+                    heygen_video_id: null,
                 }).eq('id', campaignData.id);
-                (async () => {
-                    const script = await generateVideoScript(campaignData, strategy);
-                    await generateCampaignVideo(campaignData, script);
-                })().catch(async err => {
-                    console.error("Background video generation failed:", err);
-                    await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaignData.id);
-                });
                 setCompletedSteps(prev => [...prev, 'video']);
             } else {
                 // Record the explicit choice so the dashboard shows a neutral
@@ -354,6 +347,18 @@ export const GeneratingCampaign: React.FC = () => {
             goToStep('finalize');
             await finalizeCampaign(campaignData.id, strategy);
             setCompletedSteps(prev => [...prev, 'finalize']);
+
+            // Script + HeyGen job run in the background: a failure in this
+            // optional step can never break the already-complete campaign.
+            if (videoEnabled) {
+                (async () => {
+                    const script = await generateVideoScript(campaignData, strategy);
+                    await generateCampaignVideo(campaignData, script);
+                })().catch(async err => {
+                    console.error("Background video generation failed:", err);
+                    await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaignData.id);
+                });
+            }
 
             // Done!
             setTimeout(() => {

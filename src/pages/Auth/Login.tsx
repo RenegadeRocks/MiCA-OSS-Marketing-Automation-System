@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
 import { friendlyAuthError } from '../../lib/authErrors';
+import { DEMO_CONTROLS_HIDDEN } from '../../data/demoData';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Layout } from '../../components/Layout';
@@ -13,10 +14,6 @@ export const Login: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const navigate = useNavigate();
 
-    const demoControlsHidden =
-        import.meta.env.VITE_HIDE_DEMO_CONTROLS === 'true' ||
-        import.meta.env.VITE_FORCE_DEMO_MODE === 'true';
-
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
@@ -24,7 +21,7 @@ export const Login: React.FC = () => {
 
         // Demo shortcut credentials — disabled on hardened deployments that
         // hide the demo controls, so users can't get trapped in demo mode.
-        if (!demoControlsHidden && email === 'demo@mica.ai' && password === 'demo123') {
+        if (!DEMO_CONTROLS_HIDDEN && email === 'demo@mica.ai' && password === 'demo123') {
             localStorage.setItem('mica_demo_mode', 'true');
             // Force reload to trigger AuthContext demo logic
             window.location.href = '/create-campaign';
@@ -57,8 +54,8 @@ export const Login: React.FC = () => {
                             <strong>MiCA isn't connected to a database yet</strong>, so logging in won't work.
                             If you're setting MiCA up: copy <code className="font-mono text-xs">.env.example</code> to{' '}
                             <code className="font-mono text-xs">.env</code>, fill in your Supabase URL and key
-                            (README step 1–2), and restart the app. To just explore, use the Demo Mode toggle in the
-                            bottom-left corner instead.
+                            (README step 1–2), and restart the app.
+                            {!DEMO_CONTROLS_HIDDEN && ' To just explore, use the Demo Mode toggle in the bottom-left corner instead.'}
                         </div>
                     )}
 

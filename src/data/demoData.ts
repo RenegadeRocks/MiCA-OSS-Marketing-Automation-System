@@ -2,6 +2,11 @@ export const DEMO_MODE_ENABLED = () => {
     return localStorage.getItem('mica_demo_mode') === 'true';
 };
 
+/** True on builds where the demo toggle, shortcut, and demo login are removed. */
+export const DEMO_CONTROLS_HIDDEN =
+    import.meta.env.VITE_HIDE_DEMO_CONTROLS === 'true' ||
+    import.meta.env.VITE_FORCE_DEMO_MODE === 'true';
+
 export const DEMO_CAMPAIGN = {
     // Campaign Details
     id: "demo-happiness-001",

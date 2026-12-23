@@ -10,8 +10,9 @@ import { hasApiKey } from '../../../lib/apiKeys';
 import { Navbar } from '../../../components/Navbar';
 import DoodleCanvas from './DoodleCanvas';
 import { MICA_ORANGE, STEP_TOTAL } from './constants';
+import { daysFromToday } from './dateBounds';
 import type { FormValues } from './types';
-import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN } from '../../../data/demoData';
+import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN, DEMO_CONTROLS_HIDDEN } from '../../../data/demoData';
 
 import '../../../App.css';
 
@@ -293,11 +294,7 @@ const DoodleMapPage: React.FC = () => {
     };
 
     if (values.date) {
-      const launchDateObj = new Date(values.date);
-      launchDateObj.setHours(0, 0, 0, 0);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const diffDays = Math.ceil((launchDateObj.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      const diffDays = daysFromToday(values.date);
       if (diffDays < 1) {
         failBack('Your launch date needs to be at least 1 day in the future. Click the date step to change it, then press "Let\'s Go" again.');
         return;
@@ -424,7 +421,9 @@ const DoodleMapPage: React.FC = () => {
           />
           <span>
             <strong style={{ color: MICA_ORANGE }}>You&apos;re in demo mode.</strong>{' '}
-            Feel free to type anything here — the campaign you&apos;ll see is an actual one we generated for the Happiness Program (by Art of Living), recorded so you can preview the full experience without spending API credits. To run a campaign for your own business, turn off demo mode with the toggle in the bottom-left corner.
+            Feel free to type anything here — the campaign you&apos;ll see is an actual one we generated for the Happiness Program (by Art of Living), recorded so you can preview the full experience without spending API credits. {DEMO_CONTROLS_HIDDEN
+              ? 'To run a campaign for your own business, install your own copy of MiCA — the README on GitHub walks you through it.'
+              : 'To run a campaign for your own business, turn off demo mode with the toggle in the bottom-left corner.'}
           </span>
         </div>
       )}

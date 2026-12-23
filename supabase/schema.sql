@@ -252,17 +252,16 @@ CREATE POLICY "Users manage logs of their campaigns" ON campaign_logs
     USING      (EXISTS (SELECT 1 FROM campaigns WHERE campaigns.id = campaign_logs.campaign_id       AND campaigns.user_id = auth.uid()))
     WITH CHECK (EXISTS (SELECT 1 FROM campaigns WHERE campaigns.id = campaign_logs.campaign_id       AND campaigns.user_id = auth.uid()));
 
--- Waitlist: anonymous visitors INSERT their email; only logged-in users SELECT.
--- (Tighten the SELECT policy to specific admin users in production if needed.)
+-- Waitlist: anonymous visitors INSERT their email; nobody can read it through
+-- the app's API. The project owner reads it in the Supabase dashboard (Table
+-- Editor), which bypasses RLS. Older versions let every logged-in user read
+-- every waitlist email — the DROP below removes that policy on re-run.
 DROP POLICY IF EXISTS "Anyone can join the waitlist" ON waitlist;
 CREATE POLICY "Anyone can join the waitlist" ON waitlist
     FOR INSERT TO anon, authenticated
     WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Authenticated users can read waitlist" ON waitlist;
-CREATE POLICY "Authenticated users can read waitlist" ON waitlist
-    FOR SELECT TO authenticated
-    USING (true);
 
 -- ── Storage buckets ─────────────────────────────────────────────────────────
 -- Three public buckets (videos and images served via public URLs in <video>
@@ -288,9 +287,11 @@ ON CONFLICT (id) DO NOTHING;
 
 -- ── Storage RLS policies ────────────────────────────────────────────────────
 -- The bucket's `public` flag enables public reads via getPublicUrl().
--- These policies let authenticated users upload to and delete from each bucket.
+-- Any logged-in user can upload; only the uploader (Supabase sets owner_id
+-- from the uploader's login) can change or delete a file, so one user can't
+-- remove another user's campaign images or videos.
 
--- Public buckets (uploads + deletes for authenticated users)
+-- Public buckets
 DROP POLICY IF EXISTS "auth can upload campaign assets" ON storage.objects;
 CREATE POLICY "auth can upload campaign assets" ON storage.objects
     FOR INSERT TO authenticated
@@ -299,13 +300,13 @@ CREATE POLICY "auth can upload campaign assets" ON storage.objects
 DROP POLICY IF EXISTS "auth can delete campaign assets" ON storage.objects;
 CREATE POLICY "auth can delete campaign assets" ON storage.objects
     FOR DELETE TO authenticated
-    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
 
 DROP POLICY IF EXISTS "auth can update campaign assets" ON storage.objects;
 CREATE POLICY "auth can update campaign assets" ON storage.objects
     FOR UPDATE TO authenticated
-    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'))
-    WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text))
+    WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
 
 -- Private buckets: each user can only touch files inside their own folder.
 -- The app uploads to '<user_id>/<timestamp>.<ext>', and these policies enforce
