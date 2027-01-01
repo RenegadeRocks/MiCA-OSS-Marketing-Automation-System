@@ -12,7 +12,7 @@ interface Campaign {
     product_name: string;
     status: string;
     created_at: string;
-    launch_date: string;
+    launch_date: string | null;
     tone: string;
 }
 
@@ -142,7 +142,7 @@ export const CampaignList: React.FC = () => {
                                         </div>
                                         <div className="flex items-center gap-6 text-sm text-gray-500 group-hover:text-gray-400 transition-colors">
                                             <div className="flex items-center gap-1.5">
-                                                <Calendar className="w-3.5 h-3.5" /> Launch: {campaign.launch_date}
+                                                <Calendar className="w-3.5 h-3.5" /> {campaign.launch_date ? `Launch: ${campaign.launch_date}` : 'No fixed date'}
                                             </div>
                                             <div className="flex items-center gap-1.5">
                                                 <Sparkles className="w-3.5 h-3.5" /> Tone: {campaign.tone}

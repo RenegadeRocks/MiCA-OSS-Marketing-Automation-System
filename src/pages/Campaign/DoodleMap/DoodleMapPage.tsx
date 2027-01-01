@@ -193,6 +193,12 @@ const DoodleMapPage: React.FC = () => {
         }
         // Custom: just store the value, stay on this node
         break;
+      case 'location':
+        // "Online" button. Advances here because handleAdvance would still see
+        // the empty location from before this click.
+        showNode('tone', 'e11');
+        setStep(9);
+        break;
       default:
         break;
     }
@@ -338,6 +344,11 @@ const DoodleMapPage: React.FC = () => {
         failBack(
           "Your database is missing MiCA's tables. Open your Supabase project's SQL Editor, run the supabase/schema.sql file " +
           "from the MiCA folder (README step 1), then press \"Let's Go\" again — your answers are still here."
+        );
+      } else if (anyErr?.code === '23502' && message.includes('launch_date')) {
+        failBack(
+          'Your database was set up with an older version of MiCA that needs a launch date. Either pick a date, or re-run ' +
+          'supabase/schema.sql in your Supabase SQL Editor (it\'s safe to re-run) and press "Let\'s Go" again. Your answers are still here.'
         );
       } else if (message.includes('Failed to fetch') || message.includes('NetworkError')) {
         failBack(

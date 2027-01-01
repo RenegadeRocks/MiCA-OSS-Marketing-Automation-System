@@ -65,12 +65,15 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                 if (!webhookResult.success && !webhookResult.notConfigured) {
                     // generateExecutionSchedule already marked the campaign live;
                     // undo that so a reload doesn't show it as launched.
-                    await supabase.from('campaigns')
+                    const { error: undoError } = await supabase.from('campaigns')
                         .update({ status: 'plan_ready', launched_at: null })
                         .eq('id', campaignId);
+                    if (undoError) console.error('Could not undo the launch status:', undoError);
+                    // n8n can fail partway through a workflow, so don't promise
+                    // that nothing was sent.
                     throw new Error(
-                        `Couldn't reach your delivery service (n8n): ${webhookResult.error}. ` +
-                        'Nothing was sent — check the webhook and try launching again.'
+                        `Your delivery service (n8n) didn't accept the launch: ${webhookResult.error}. ` +
+                        "Check in n8n that no messages already went out, then try launching again."
                     );
                 }
             }

@@ -14,7 +14,7 @@ interface Campaign {
     product_name: string;
     product_description: string;
     target_audience: string;
-    launch_date: string;
+    launch_date: string | null;
     budget: number;
     location: string;
     tone: string;
@@ -141,7 +141,7 @@ export const TonePreview: React.FC = () => {
 PRODUCT NAME: ${campaignData.product_name}
 PRODUCT DESCRIPTION: ${campaignData.product_description}
 TARGET AUDIENCE: ${campaignData.target_audience}
-LAUNCH DATE: ${campaignData.launch_date}
+LAUNCH DATE: ${campaignData.launch_date || 'No fixed date. Do not invent one'}
 BUDGET: ₹${campaignData.budget.toLocaleString('en-IN')}
 LOCATION: ${campaignData.location || 'India (general)'}
 REQUESTED TONE: ${toneToUse}${toneToUse === 'Custom' ? ` — Custom tone words: ${customWordsToUse}` : ''}

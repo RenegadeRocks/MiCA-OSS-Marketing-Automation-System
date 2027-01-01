@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     product_description   text NOT NULL,
     product_document_url  text,
     target_audience       text,
-    launch_date           date NOT NULL,
+    launch_date           date,            -- NULL when the offer has no fixed date
     campaign_start_date   date,
     campaign_end_date     date,
     budget                integer DEFAULT 5000,
@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS campaigns (
     created_at            timestamptz DEFAULT now(),
     updated_at            timestamptz DEFAULT now()
 );
+
+-- Older versions required a launch date, which broke campaigns where the user
+-- answered "no" to "Does it have a date?". No-op on fresh installs.
+ALTER TABLE campaigns ALTER COLUMN launch_date DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS email_templates (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -297,6 +301,13 @@ CREATE POLICY "auth can upload campaign assets" ON storage.objects
     FOR INSERT TO authenticated
     WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
 
+-- Postgres only lets a user delete or update rows they can also SELECT, so the
+-- two policies below need this one. Viewing by public link doesn't use it.
+DROP POLICY IF EXISTS "auth can read own campaign assets" ON storage.objects;
+CREATE POLICY "auth can read own campaign assets" ON storage.objects
+    FOR SELECT TO authenticated
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
+
 DROP POLICY IF EXISTS "auth can delete campaign assets" ON storage.objects;
 CREATE POLICY "auth can delete campaign assets" ON storage.objects
     FOR DELETE TO authenticated
@@ -333,5 +344,5 @@ CREATE POLICY "auth can manage product documents" ON storage.objects
 -- Verify by visiting:
 --   • Database → Tables (you should see 10 tables)
 --   • Storage → Buckets (you should see 5 buckets)
---   • Authentication → Policies → storage.objects (5 policies)
+--   • Authentication → Policies → storage.objects (6 policies)
 -- ============================================================================
