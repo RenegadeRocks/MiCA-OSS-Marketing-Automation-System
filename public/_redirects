@@ -1,1 +1,6 @@
+# Relay for Replicate (image generation): its API doesn't allow calls from a
+# browser, so the app sends them here and Netlify forwards them.
+/api/replicate/*  https://api.replicate.com/v1/:splat  200
+
+# Single-page app: every other path serves the app (deep links, refreshes).
 /*  /index.html  200

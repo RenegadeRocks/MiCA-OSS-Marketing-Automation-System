@@ -22,6 +22,8 @@ export default defineConfig({
     },
   },
   server: {
+    // Also used by `vite preview`. The Replicate relay must match
+    // public/_redirects (Netlify) and docker/nginx.conf.template (Docker).
     proxy: {
       '/api/replicate': {
         target: 'https://api.replicate.com/v1',

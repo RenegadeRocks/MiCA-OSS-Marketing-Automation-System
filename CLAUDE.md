@@ -34,9 +34,11 @@ For each AI provider key, resolution is: `localStorage[mica_api_<NAME>]` (set vi
 
 Don't read `import.meta.env` directly for AI keys; always go through `getApiKey()`.
 
-### Vite dev proxy (CORS workaround)
+### Replicate relay (CORS workaround)
 
-`vite.config.ts` proxies `/api/replicate` → `https://api.replicate.com/v1` and `/api/heygen` → `https://api.heygen.com` to bypass CORS during local dev. **These proxies do not exist in production builds** — `npm run build` output calls providers directly from the browser. If you add a new provider that doesn't allow browser CORS, you'll need either a similar dev proxy plus a deployment-side proxy, or a server.
+Replicate's API blocks browser CORS, so the app always calls the same-origin path `/api/replicate/*`, which must be forwarded to `https://api.replicate.com/v1/*`. The relay is defined in three places that must stay in sync: `vite.config.ts` (`server.proxy`, also used by `vite preview`), `public/_redirects` (Netlify) and `docker/nginx.conf.template` (Docker). A host without it serves `index.html` for that path; `isRelayResponse()` in `imageService.ts` detects that and shows `RELAY_MISSING_MESSAGE`.
+
+OpenRouter, HeyGen, `replicate.delivery` and HeyGen's file CDN all allow browser CORS (checked with preflight requests). HeyGen is only proxied in dev (`/api/heygen`) and called directly in production builds. If you add a provider that blocks CORS, add a relay in all three places.
 
 ### Resumable HeyGen video generation
 
