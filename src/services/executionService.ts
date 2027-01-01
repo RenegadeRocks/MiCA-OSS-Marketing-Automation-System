@@ -174,16 +174,17 @@ export const triggerWebhook = async (action: 'campaign_launched' | 'send_test', 
     const campaignId = String(payload.campaign_id ?? '');
     const isDemoCampaign = campaignId.startsWith('demo-');
 
-    if (!url || url === 'placeholder' || url === '') {
-        if (isDemoCampaign) {
-            // Demo mode keeps the animated launch simulation.
-            await new Promise(resolve => setTimeout(resolve, 500));
-            if (action === 'campaign_launched') {
-                simulateDay1Execution(campaignId);
-            }
-            return { success: true, simulated: true };
+    // Checked before the URL: demo mode must never reach a real webhook, even on
+    // an install that has one configured.
+    if (isDemoCampaign) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (action === 'campaign_launched') {
+            simulateDay1Execution(campaignId);
         }
+        return { success: true, simulated: true };
+    }
 
+    if (!url || url === 'placeholder' || url === '') {
         console.warn(`[executionService] No webhook configured for ${action} — nothing will be sent.`);
         return {
             success: false,

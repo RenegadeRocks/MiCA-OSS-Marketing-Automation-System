@@ -102,6 +102,7 @@ export const Dashboard: React.FC = () => {
     // of the same MP4 land in Storage (one orphaned). Set true while an
     // upload+update is in flight; both code paths short-circuit if it's true.
     const persistInFlight = useRef(false);
+    const videoStartInFlight = useRef(false);
 
     // Human-readable note about video-status polling problems (e.g. the HeyGen
     // key isn't available in this browser), shown inside the VideoPlayer panel.
@@ -275,16 +276,21 @@ export const Dashboard: React.FC = () => {
             alert('Add your HeyGen key on the Settings page first, then come back and try again.');
             return;
         }
+        // A double-click would otherwise start (and bill) two videos.
+        if (videoStartInFlight.current) return;
+        videoStartInFlight.current = true;
         setVideoNotice(null);
         try {
             // Clear the previous job's id so the poller doesn't re-check the old
             // failed/cancelled video and flip this new attempt back to failed.
             const startedAt = new Date().toISOString();
-            await supabase.from('campaigns').update({
+            const { error: saveError } = await supabase.from('campaigns').update({
                 video_status: 'generating',
                 video_started_at: startedAt,
                 heygen_video_id: null,
             }).eq('id', campaign.id);
+            // Stop before the paid call if the database can't record the job.
+            if (saveError) throw new Error(saveError.message);
             setCampaign(prev => prev ? { ...prev, video_status: 'generating', video_started_at: startedAt, heygen_video_id: undefined } : prev);
 
             let script = campaign.video_script;
@@ -306,6 +312,8 @@ export const Dashboard: React.FC = () => {
             await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaign.id);
             setCampaign(prev => prev ? { ...prev, video_status: 'failed' } : prev);
             alert(`Couldn't start the video: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            videoStartInFlight.current = false;
         }
     };
 
@@ -426,7 +434,9 @@ export const Dashboard: React.FC = () => {
                 content
             });
             if (result.success) {
-                alert("Test sent successfully!");
+                alert(result.simulated
+                    ? "Demo mode: this is where a real test message would go out. Nothing was sent."
+                    : "Test sent successfully!");
             } else if (result.notConfigured) {
                 alert(
                     "Test sending isn't set up on this install — no email/WhatsApp service is connected, so nothing was sent.\n\n" +

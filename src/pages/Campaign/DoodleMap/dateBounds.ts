@@ -18,6 +18,15 @@ export function daysFromToday(value: string): number {
     return Math.round((parseLocalDate(value).getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
+/** Length used when the product has no fixed launch date. */
+export const DEFAULT_CAMPAIGN_DAYS = 28;
+
+/** Campaign length in days: up to the launch date (1-45), or the default without one. */
+export function getCampaignDuration(launchDate?: string | null): number {
+    if (!launchDate) return DEFAULT_CAMPAIGN_DAYS;
+    return Math.min(45, Math.max(1, daysFromToday(launchDate)));
+}
+
 /** Campaigns build up to launch over 1-45 days: the picker offers tomorrow through +45 days. */
 export function getDateBounds() {
     const now = new Date();

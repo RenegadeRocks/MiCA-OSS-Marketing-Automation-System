@@ -505,7 +505,7 @@ const DoodleNode: React.FC<DoodleNodeProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => { onValueChange('location', 'Online'); onAdvance(node.id); }}
+                      onClick={() => onChoice(node.id, 'Online')}
                       style={{
                         padding: '14px 38px',
                         borderRadius: 9999,

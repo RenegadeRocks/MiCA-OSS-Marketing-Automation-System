@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { daysFromToday, getDateBounds } from './dateBounds';
+import { daysFromToday, getCampaignDuration, getDateBounds } from './dateBounds';
 
 describe('launch date bounds', () => {
     const originalTZ = process.env.TZ;
@@ -25,6 +25,15 @@ describe('launch date bounds', () => {
         // 21:00 on 23 Dec in California is already 24 Dec in UTC.
         vi.setSystemTime(new Date('2026-12-24T05:00:00Z'));
         expect(getDateBounds().today).toBe('2026-12-24');
+    });
+
+    it('measures campaign length in local days, with a default when there is no date', () => {
+        process.env.TZ = 'America/Los_Angeles';
+        vi.setSystemTime(new Date('2026-12-23T20:00:00Z'));
+        expect(getCampaignDuration('2026-12-30')).toBe(7);
+        expect(getCampaignDuration('2027-12-30')).toBe(45);
+        expect(getCampaignDuration('2026-12-01')).toBe(1);
+        expect(getCampaignDuration(null)).toBe(28);
     });
 
     it('accepts exactly the range the picker offers', () => {

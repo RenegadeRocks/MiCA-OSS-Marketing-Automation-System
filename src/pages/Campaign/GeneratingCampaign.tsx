@@ -10,6 +10,7 @@ import { buildImagePrompt } from '../../services/imagePromptBuilder';
 import { startVideo } from '../../services/videoService';
 import { generateVideoAgentPrompt } from '../../services/videoScript';
 import { hasApiKey } from '../../lib/apiKeys';
+import { getCampaignDuration } from './DoodleMap/dateBounds';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN } from '../../data/demoData';
 import MiCALogo from '../../components/MiCALogo';
 import { useAnimationContext } from '../../context/AnimationContext';
@@ -265,12 +266,7 @@ export const GeneratingCampaign: React.FC = () => {
         }
 
         // 3. Calculate campaign duration from launch date
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const launchDate = new Date(campaignData.launch_date || Date.now());
-        launchDate.setHours(0, 0, 0, 0);
-        const diffDays = Math.ceil((launchDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-        const campaignDuration = Math.min(45, Math.max(1, diffDays));
+        const campaignDuration = getCampaignDuration(campaignData.launch_date);
 
         return {
             productDocContent,
@@ -403,7 +399,7 @@ MARKETING BUDGET (this is the client's ad spend — NOT the product price): ₹$
 CAMPAIGN TONE: ${toneDescription}
 CHANNELS TO USE: ${channelList}
 CAMPAIGN DURATION: ${context.campaignDuration} days (campaign starts today and must build up TO the launch date)
-LAUNCH DATE: ${campaignData.launch_date || 'Immediately'}
+LAUNCH DATE: ${campaignData.launch_date || 'No fixed date. Do not invent one; build momentum across the campaign duration instead'}
 ${contactInfo}
 
 === YOUR TASK ===
@@ -872,7 +868,9 @@ Content Rules:
 
     // --- API CALL 7: FINALIZE ---
     const finalizeCampaign = async (campaignId: string, _strategy: Strategy) => {
-        await supabase.from('campaigns').update({ status: 'plan_ready' }).eq('id', campaignId);
+        // Must throw: the paid video job starts only once this has been saved.
+        const { error } = await supabase.from('campaigns').update({ status: 'plan_ready' }).eq('id', campaignId);
+        if (error) throw new Error(`Failed to save the campaign: ${error.message}`);
     };
 
 
