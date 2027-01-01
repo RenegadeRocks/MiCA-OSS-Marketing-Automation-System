@@ -159,7 +159,7 @@ mica/
 
 - **Demo mode is the bypass path.** When `localStorage.mica_demo_mode === 'true'`, every Supabase and AI-provider call is short-circuited and pre-baked demo data is served. Use this to evaluate the UX without spending API credits.
 - **API keys come from one of two places.** Per-user (in the Settings page → localStorage) wins over install-time (`.env`). Either works. Demo mode short-circuits both.
-- **Video generation is resumable.** Once HeyGen accepts the job, the `video_id` is persisted to Supabase. The Dashboard polls HeyGen directly every 15 seconds — close the tab, come back hours later from any device, polling resumes. Completed videos are uploaded to Supabase Storage so the URL doesn't expire.
+- **Video generation is resumable.** Once HeyGen accepts the job, its id is persisted to Supabase. The Dashboard polls HeyGen directly every 15 seconds — close the tab, come back hours later from any device, polling resumes. Completed videos are uploaded to Supabase Storage so the URL doesn't expire.
 - **AuthProvider doesn't gate UI rendering.** Public routes (`/`, `/login`, `/signup`, `/settings`) render even if Supabase is unreachable. This avoids the "blank page when backend is down" failure mode.
 - **No backend code** — MiCA is a pure frontend that talks directly to Supabase and the three AI providers. No server to deploy, no edge functions required (though [optional HeyGen webhooks](./docs/heygen-webhook-setup.md) are documented for advanced setups).
 
@@ -181,7 +181,7 @@ mica/
 ## Limitations and roadmap
 
 - **Supabase Free tier** caps storage uploads at 50 MB per file. Most HeyGen videos fit comfortably (8–25 MB), but oversize videos transparently fall back to HeyGen's CDN URL (which expires after the provider's TTL). Upgrade to Supabase Pro for the 5 GB cap.
-- **HeyGen video cancellation is a soft cancel** — HeyGen has no public abort API, so the in-app "Cancel" button stops MiCA from waiting but doesn't refund the credit. The video may still appear in your HeyGen library after generation.
+- **HeyGen video cancellation is a soft cancel** — the in-app "Cancel" button stops MiCA from waiting but doesn't stop HeyGen or refund the credit. The video may still appear in your HeyGen library after generation.
 - **No backend means no scheduled execution.** The "launch campaign" flow integrates with [n8n](https://n8n.io/) webhooks (optional) for actual email/WhatsApp/Instagram delivery. Without n8n, MiCA says so clearly in the launch dialog and nothing is auto-sent — you get a beautifully drafted campaign you can copy-paste into your existing tools.
 - **Data is isolated per user.** Row-level security scopes every campaign table and every private upload folder (contact lists, product documents) to the account that created it, and only the uploader can delete or replace a generated image or video — one Supabase project can serve multiple users, each seeing only their own campaigns. Generated images and videos are served from public buckets, so anyone holding a file's exact link can view it. (If your database was set up with an older copy of `schema.sql`, re-run the whole file — it's safe to re-run: older versions let any logged-in user read other users' uploaded files and the waitlist.) A shared AI key in `.env` is still readable by every user of the deployment — for multi-user installs, have each user paste their own keys in Settings instead.
 

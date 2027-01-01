@@ -174,6 +174,7 @@ export const Dashboard: React.FC = () => {
                             video_status: result.status,
                         }).eq('id', campaignId);
                         if (cancelled) return;
+                        if (result.error) setVideoNotice(`HeyGen could not finish the video: "${result.error}".`);
                         setCampaign(prev => prev ? { ...prev, video_status: result.status } : prev);
                     }
                     // pending/processing/unknown → keep polling
@@ -240,6 +241,7 @@ export const Dashboard: React.FC = () => {
                 }
             } else if (result.status === 'failed' || result.status === 'cancelled') {
                 await supabase.from('campaigns').update({ video_status: result.status }).eq('id', campaign.id);
+                if (result.error) setVideoNotice(`HeyGen could not finish the video: "${result.error}".`);
                 setCampaign(prev => prev ? { ...prev, video_status: result.status } : prev);
             }
         } catch (err) {

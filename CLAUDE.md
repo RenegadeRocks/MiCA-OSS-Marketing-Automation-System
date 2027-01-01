@@ -40,7 +40,7 @@ Don't read `import.meta.env` directly for AI keys; always go through `getApiKey(
 
 ### Resumable HeyGen video generation
 
-`src/services/videoService.ts` persists the HeyGen `video_id` to Supabase as soon as the job is accepted. The Dashboard polls HeyGen every 15s. Closing the tab and reopening from any device resumes polling. Completed videos are uploaded to Supabase Storage to avoid HeyGen URL expiry. An optional webhook path is documented in `docs/heygen-webhook-setup.md`.
+`src/services/videoService.ts` uses HeyGen's v3 API and persists the job id to `campaigns.heygen_video_id` as soon as the job is accepted (a `video_id`, or `session:<id>` when HeyGen hasn't assigned a video yet). The Dashboard polls HeyGen every 15s. Closing the tab and reopening from any device resumes polling. Completed videos are uploaded to Supabase Storage to avoid HeyGen URL expiry. An optional webhook path is documented in `docs/heygen-webhook-setup.md`.
 
 ### Routing & provider chain (`src/App.tsx`)
 
