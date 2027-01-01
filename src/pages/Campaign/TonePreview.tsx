@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Layout } from '../../components/Layout';
+import { CampaignSteps } from '../../components/CampaignSteps';
 import { callAIStructured } from '../../services/aiService';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN, DEMO_TONE_VARIANTS } from '../../data/demoData';
 
@@ -13,7 +14,7 @@ interface Campaign {
     product_name: string;
     product_description: string;
     target_audience: string;
-    launch_date: string;
+    launch_date: string | null;
     budget: number;
     location: string;
     tone: string;
@@ -140,7 +141,7 @@ export const TonePreview: React.FC = () => {
 PRODUCT NAME: ${campaignData.product_name}
 PRODUCT DESCRIPTION: ${campaignData.product_description}
 TARGET AUDIENCE: ${campaignData.target_audience}
-LAUNCH DATE: ${campaignData.launch_date}
+LAUNCH DATE: ${campaignData.launch_date || 'No fixed date. Do not invent one'}
 BUDGET: ₹${campaignData.budget.toLocaleString('en-IN')}
 LOCATION: ${campaignData.location || 'India (general)'}
 REQUESTED TONE: ${toneToUse}${toneToUse === 'Custom' ? ` — Custom tone words: ${customWordsToUse}` : ''}
@@ -336,6 +337,7 @@ Generate the tone preview samples now.`;
     return (
         <Layout>
             <div className="container mx-auto px-4 py-8 max-w-6xl">
+                <CampaignSteps current={2} className="mb-8" />
 
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
@@ -431,7 +433,7 @@ Generate the tone preview samples now.`;
                         </div>
                         <div className="p-5">
                             <div className="aspect-square bg-gradient-to-br from-pink-900/30 to-purple-900/30 rounded-lg mb-4 flex items-center justify-center text-gray-400 text-xs text-center p-4 border border-pink-500/20 border-dashed">
-                                <span className="opacity-70">Image / Video Placeholder<br />(Visuals generated in Session 3)</span>
+                                <span className="opacity-70">Image placeholder<br />(visuals are created when your full campaign is generated)</span>
                             </div>
                             <div className="mb-2">
                                 <span className="text-[10px] uppercase font-bold text-pink-400/70 tracking-wider mr-2">{previewData.sample_social_post.post_type.replace('_', ' ')}</span>

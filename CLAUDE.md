@@ -15,7 +15,7 @@ npm run test -- src/components/ui/Button.test.tsx   # single file
 npm run test -- -t "renders the label"    # single test by name
 ```
 
-Node ≥20 is required (enforced in `package.json` engines and CI).
+Node ≥20.19 is required (enforced in `package.json` engines and CI).
 
 CI (`.github/workflows/ci.yml`) runs lint → build → test on push and PR to `main`.
 

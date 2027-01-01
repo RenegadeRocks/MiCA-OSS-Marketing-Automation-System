@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AnimationProvider, useAnimationContext } from './context/AnimationContext';
+import { ToastProvider } from './context/ToastContext';
 import { EyeballMoodProvider } from './contexts/EyeballMoodContext';
 import FloatingHeroEyeball from './components/FloatingHeroEyeball';
 import PeekingVignette from './components/PeekingVignette';
@@ -181,7 +182,9 @@ function App() {
       <AuthProvider>
         <AnimationProvider>
           <EyeballMoodProvider>
-            <AppShell eyeVersion={eyeVersion} setEyeVersion={setEyeVersion} />
+            <ToastProvider>
+              <AppShell eyeVersion={eyeVersion} setEyeVersion={setEyeVersion} />
+            </ToastProvider>
           </EyeballMoodProvider>
         </AnimationProvider>
       </AuthProvider>

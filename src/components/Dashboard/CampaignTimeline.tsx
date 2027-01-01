@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { supabase } from '../../lib/supabase';
-import { Mail, MessageSquare, Instagram, CheckCircle2, Clock, Calendar, PauseCircle, X, Zap } from 'lucide-react';
-import { format, addDays } from 'date-fns';
+import { Mail, MessageSquare, Instagram, CheckCircle2, Clock, Calendar, PauseCircle, X, Zap, AlertTriangle } from 'lucide-react';
+import { format, addDays, parseISO } from 'date-fns';
+import { campaignLength, campaignProgress } from '../../lib/campaignProgress';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN } from '../../data/demoData';
 
 interface ScheduleEntry {
@@ -23,6 +24,8 @@ interface CampaignTimelineProps {
     campaignId: string;
     startDate: string;
     isPaused?: boolean;
+    /** Campaign length from the strategy. */
+    durationDays?: number;
 }
 
 // ── Repeating typewriter hook (type → hold → erase → loop) ────────
@@ -65,6 +68,7 @@ function useTypewriter(text: string, typeSpeed = 75, eraseSpeed = 45, holdMs = 1
 // ── Sequential title computation ──────────────────────────────────
 function computeTitles(entries: ScheduleEntry[]): ScheduleEntry[] {
     const counts: Record<string, number> = {};
+    const lastEmailDay = Math.max(...entries.filter(e => e.channel === 'email').map(e => e.scheduled_day));
     return entries.map(entry => {
         counts[entry.channel] = (counts[entry.channel] || 0) + 1;
         const seq = counts[entry.channel];
@@ -74,7 +78,7 @@ function computeTitles(entries: ScheduleEntry[]): ScheduleEntry[] {
             case 'email':
                 if (day === 1) title = 'Welcome Email';
                 else if (day === 5) title = 'Value Proposition';
-                else if (day === 28) title = 'Closing Email';
+                else if (day === lastEmailDay) title = 'Closing Email';
                 else title = 'Follow-up Email';
                 break;
             case 'whatsapp':
@@ -98,8 +102,22 @@ const CHANNEL_STYLE: Record<string, { icon: React.ReactNode; color: string; bg: 
 };
 const ch = (channel: string) => CHANNEL_STYLE[channel] ?? { icon: <Clock className="w-3.5 h-3.5" />, color: '#9CA3AF', bg: 'rgba(156,163,175,0.1)', border: 'rgba(156,163,175,0.2)' };
 
+// ── Status helpers ────────────────────────────────────────────────
+// One colour per status, used everywhere the status appears.
+const STATUS_STYLE: Record<string, { label: string; color: string; bg: string; border: string }> = {
+    completed:   { label: 'Sent',      color: '#4ADE80', bg: 'rgba(34,197,94,0.15)',  border: 'rgba(34,197,94,0.3)' },
+    in_progress: { label: 'Sending',   color: '#FF9A3D', bg: 'rgba(255,122,0,0.15)',  border: 'rgba(255,122,0,0.35)' },
+    scheduled:   { label: 'Scheduled', color: '#93C5FD', bg: 'rgba(96,165,250,0.12)', border: 'rgba(96,165,250,0.25)' },
+    paused:      { label: 'Paused',    color: '#FACC15', bg: 'rgba(234,179,8,0.15)',  border: 'rgba(234,179,8,0.35)' },
+    failed:      { label: 'Failed',    color: '#F87171', bg: 'rgba(239,68,68,0.15)',  border: 'rgba(239,68,68,0.4)' },
+};
+const statusStyle = (status: string, channel?: string) => {
+    const s = STATUS_STYLE[status] ?? STATUS_STYLE.scheduled;
+    return status === 'completed' && channel === 'instagram' ? { ...s, label: 'Published' } : s;
+};
+
 // ── Main component ─────────────────────────────────────────────────
-export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, startDate, isPaused = false }) => {
+export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, startDate, isPaused = false, durationDays }) => {
     const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
     const [loading, setLoading] = useState(true);
     const [previewItem, setPreviewItem] = useState<ScheduleEntry | null>(null);
@@ -139,7 +157,7 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
     const fetchSchedule = async (silent = false) => {
         try {
             if (DEMO_MODE_ENABLED()) {
-                const start = new Date(startDate);
+                const start = parseISO(startDate);
                 const raw = DEMO_CAMPAIGN.execution_schedule.map(item => ({
                     ...item,
                     scheduled_date: addDays(start, item.scheduled_day - 1).toISOString()
@@ -259,15 +277,20 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
     // ── Derived state ──────────────────────────────────────────────
     if (loading) return <div className="p-8 text-center text-gray-600 text-sm">Loading timeline...</div>;
 
-    const completed = schedule.filter(s => s.status === 'completed' || s.status === 'failed');
+    const completed = schedule.filter(s => s.status === 'completed');
+    const failed = schedule.filter(s => s.status === 'failed');
     const inProgress = schedule.filter(s => s.status === 'in_progress');
     const upcoming = schedule.filter(s => s.status === 'scheduled' || s.status === 'paused');
-    const today = new Date();
-    const start = new Date(startDate);
-    const diffDays = Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-    const currentDay = Math.min(Math.max(diffDays, 1), 28);
+    const totalDays = campaignLength(durationDays, schedule.map(s => s.scheduled_day));
+    const { start, end, currentDay, daysLeft, ended } = campaignProgress(startDate, totalDays);
+    const accent = isPaused ? '#FACC15' : '#FF7A00';
     const progressPct = schedule.length > 0 ? Math.round((completed.length / schedule.length) * 100) : 0;
     const visibleUpcoming = showAllUpcoming ? upcoming : upcoming.slice(0, 6);
+
+    const previewStatus = statusStyle(
+        isPaused && previewItem?.status === 'scheduled' ? 'paused' : previewItem?.status ?? 'scheduled',
+        previewItem?.channel
+    );
 
     // ── Render ─────────────────────────────────────────────────────
     return (
@@ -290,23 +313,26 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                         </div>
                         <div>
                             {/* Typewriter headline */}
-                            <span className="text-2xl font-black tracking-tight" style={{ color: '#FF7A00', textShadow: '0 0 20px rgba(255,122,0,0.4)' }}>
+                            <span className="text-2xl font-black tracking-tight" style={{ color: accent, textShadow: `0 0 20px ${accent}66` }}>
                                 {typed}<span className="animate-pulse opacity-80">|</span>
                             </span>
                             {/* Day counter on its own stable line */}
                             <div className="flex items-baseline gap-2 mt-1">
                                 <span className="text-white text-xl font-bold">Day {currentDay}</span>
-                                <span className="text-gray-400 text-base">/ 28</span>
+                                <span className="text-gray-300 text-base">of {totalDays}</span>
+                                <span className="text-gray-300 text-base ml-2">
+                                    {ended ? 'Campaign ended' : daysLeft === 0 ? 'Last day' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}
+                                </span>
                             </div>
                         </div>
                     </div>
 
                     {/* Right: % complete + date range stacked */}
                     <div className="text-right flex-shrink-0">
-                        <div className="text-3xl font-black tabular-nums" style={{ color: '#FF7A00' }}>{progressPct}%</div>
-                        <div className="text-[10px] text-gray-500 uppercase tracking-widest">complete</div>
+                        <div className="text-3xl font-black tabular-nums" style={{ color: accent }}>{progressPct}%</div>
+                        <div className="text-sm text-gray-300">of messages and posts sent</div>
                         <div className="text-xs text-gray-400 font-medium mt-1">
-                            {format(start, 'MMM d')} → {format(addDays(start, 28), 'MMM d, yyyy')}
+                            {format(start, 'd MMM')} to {format(end, 'd MMM yyyy')}
                         </div>
                     </div>
                 </div>
@@ -316,9 +342,9 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                     <div className="h-full rounded-full transition-all duration-1000"
                         style={{ width: `${progressPct}%`, background: isPaused ? '#EAB308' : 'linear-gradient(90deg,#FF7A00,#FFB347)', boxShadow: '0 0 8px rgba(255,122,0,0.5)' }} />
                 </div>
-                <div className="flex justify-between text-xs text-gray-500 mt-1.5">
-                    <span>{completed.length} completed</span>
-                    <span>{upcoming.length} queued</span>
+                <div className="flex justify-between text-sm text-gray-300 mt-2">
+                    <span>{completed.length} of {schedule.length} sent</span>
+                    <span>{upcoming.length} {isPaused ? 'on hold' : 'still to go'}{failed.length > 0 && `, ${failed.length} failed`}</span>
                 </div>
             </div>
 
@@ -368,13 +394,37 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                     </div>
                 )}
 
+                {/* ── FAILED ───────────────────────────────────────── */}
+                {failed.length > 0 && (
+                    <div>
+                        <div className="flex items-center gap-2 mb-3">
+                            <AlertTriangle className="w-4 h-4" style={{ color: STATUS_STYLE.failed.color }} />
+                            <span className="text-sm font-semibold" style={{ color: STATUS_STYLE.failed.color }}>Failed ({failed.length})</span>
+                        </div>
+                        <div className="flex gap-3 overflow-x-auto pb-1">
+                            {failed.map(item => (
+                                <button key={item.id} type="button" onClick={() => openPreview(item)}
+                                    className="min-w-[170px] flex-shrink-0 rounded-xl p-4 text-left cursor-pointer"
+                                    style={{ background: STATUS_STYLE.failed.bg, border: `1px solid ${STATUS_STYLE.failed.border}` }}>
+                                    <span className="flex items-center justify-between mb-2 text-xs text-gray-300 font-medium">
+                                        Day {item.scheduled_day}
+                                        <span style={{ color: ch(item.channel).color }}>{ch(item.channel).icon}</span>
+                                    </span>
+                                    <span className="block text-sm font-semibold text-white">{item.asset_title}</span>
+                                    <span className="block text-sm mt-2" style={{ color: STATUS_STYLE.failed.color }}>Not sent</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
                 {/* ── COMPLETED ────────────────────────────────────── */}
                 {completed.length > 0 && (
                     <div>
                         <div className="flex items-center gap-2 mb-3">
                             <CheckCircle2 className="w-4 h-4 text-green-400" />
-                            <span className="text-sm font-semibold text-green-400">Completed</span>
-                            <span className="text-xs font-bold text-green-400/60 ml-0.5">({completed.length})</span>
+                            <span className="text-sm font-semibold text-green-400">Sent</span>
+                            <span className="text-sm font-semibold text-green-400">({completed.length})</span>
                         </div>
                         <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-gray-800">
                             {completed.map(item => {
@@ -423,9 +473,11 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                         <span className="text-sm text-gray-300 font-semibold">Coming Up</span>
                         <span className="text-xs font-bold text-gray-300 px-2 py-0.5 rounded-full" style={{ background: 'rgba(255,255,255,0.08)' }}>{upcoming.length}</span>
                     </div>
-                    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
                         {visibleUpcoming.map(item => {
                             const s = ch(item.channel);
+                            // While the campaign is paused, every pending item is on hold.
+                            const st = statusStyle(isPaused ? 'paused' : item.status);
                             return (
                                 <div key={item.id}
                                     className="rounded-lg p-3 cursor-pointer group transition-all"
@@ -439,7 +491,10 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                                         <span style={{ color: s.color }}>{s.icon}</span>
                                     </div>
                                     <div className="text-xs text-white font-semibold leading-snug mb-2 line-clamp-2">{item.asset_title}</div>
-                                    <div className="text-xs text-gray-400 font-medium">{format(new Date(item.scheduled_date), 'MMM d')}</div>
+                                    <div className="text-xs text-gray-300">{format(parseISO(item.scheduled_date), 'd MMM')}</div>
+                                    <div className="flex items-center gap-1.5 text-xs font-medium mt-1" style={{ color: st.color }}>
+                                        <span className="w-1.5 h-1.5 rounded-full" style={{ background: st.color }} />{st.label}
+                                    </div>
                                 </div>
                             );
                         })}
@@ -477,7 +532,7 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                             </div>
                             <div>
                                 <div style={{ color: 'white', fontWeight: 600, fontSize: '14px' }}>{previewItem.asset_title}</div>
-                                <div style={{ color: '#6B7280', fontSize: '11px' }}>Day {previewItem.scheduled_day} · {format(new Date(previewItem.scheduled_date), 'MMM d, yyyy')}</div>
+                                <div style={{ color: '#6B7280', fontSize: '11px' }}>Day {previewItem.scheduled_day} · {format(parseISO(previewItem.scheduled_date), 'd MMM yyyy')}</div>
                             </div>
                         </div>
                         <button onClick={closePreview} style={{ padding: '6px', borderRadius: '8px', color: '#6B7280', background: 'transparent', border: 'none', cursor: 'pointer' }}
@@ -517,9 +572,8 @@ export const CampaignTimeline: React.FC<CampaignTimelineProps> = ({ campaignId, 
                     {/* Footer */}
                     <div style={{ padding: '12px 20px', borderTop: '1px solid rgba(255,255,255,0.07)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <span style={{ fontSize: '11px', fontWeight: 600, padding: '4px 10px', borderRadius: '20px',
-                            background: previewItem.status === 'completed' ? 'rgba(34,197,94,0.15)' : previewItem.status === 'in_progress' ? 'rgba(255,122,0,0.15)' : 'rgba(255,255,255,0.06)',
-                            color: previewItem.status === 'completed' ? '#22C55E' : previewItem.status === 'in_progress' ? '#FF7A00' : '#9CA3AF' }}>
-                            {previewItem.status === 'completed' ? '✓ Sent' : previewItem.status === 'in_progress' ? '⚡ Sending' : '⏱ Scheduled'}
+                            background: previewStatus.bg, color: previewStatus.color }}>
+                            {previewStatus.label}
                         </span>
                         <span style={{ fontSize: '11px', color: '#374151' }}>click outside to close</span>
                     </div>

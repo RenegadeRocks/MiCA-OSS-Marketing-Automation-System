@@ -3,6 +3,7 @@ import { Check, X, Loader2, ExternalLink } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { useToast } from '../context/ToastContext';
 import {
     type ApiKeyName,
     getApiKey,
@@ -28,6 +29,7 @@ type TestStatus =
 interface KeyConfig {
     name: ApiKeyName;
     label: string;
+    requirement: 'required' | 'optional';
     description: string;
     helpUrl: string;
     test: (key: string) => Promise<void>; // throws on failure
@@ -37,7 +39,8 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'OPENROUTER_API_KEY',
         label: 'OpenRouter API key',
-        description: 'Used for AI text generation (campaign copy, strategy, scripts).',
+        requirement: 'required',
+        description: 'Writes everything in your campaign — strategy, emails, WhatsApp messages, Instagram captions. This is the only key MiCA needs.',
         helpUrl: 'https://openrouter.ai/keys',
         test: async (key) => {
             const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
@@ -52,10 +55,12 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'REPLICATE_API_TOKEN',
         label: 'Replicate API token',
-        description: 'Used for image generation (campaign visuals).',
+        requirement: 'optional',
+        description: 'Adds AI-generated images to your Instagram posts. Without it, posts are created with captions and hashtags only — you can add images later.',
         helpUrl: 'https://replicate.com/account/api-tokens',
         test: async (key) => {
-            // Dev: via Vite proxy. Prod: direct (Replicate supports browser CORS).
+            // Dev: via Vite proxy. Prod: direct, which Replicate's CORS policy blocks
+            // unless the host proxies /api/replicate (not yet provided — see roadmap).
             const url = import.meta.env.DEV
                 ? '/api/replicate/account'
                 : 'https://api.replicate.com/v1/account';
@@ -71,7 +76,8 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'HEYGEN_API_KEY',
         label: 'HeyGen API key',
-        description: 'Used for AI avatar video generation (the launch video).',
+        requirement: 'optional',
+        description: 'Adds a spoken avatar video that walks you through your finished campaign. Most people can skip this — campaigns are complete without it.',
         helpUrl: 'https://app.heygen.com/settings?nav=API',
         test: async (key) => {
             const url = import.meta.env.DEV
@@ -110,7 +116,7 @@ export const Settings: React.FC = () => {
         HEYGEN_API_KEY: { kind: 'idle' },
     });
 
-    const [savedToast, setSavedToast] = useState(false);
+    const toast = useToast();
 
     const updateValue = (name: ApiKeyName, val: string) => {
         setValues((v) => ({ ...v, [name]: val }));
@@ -150,8 +156,7 @@ export const Settings: React.FC = () => {
             REPLICATE_API_TOKEN: getKeySource('REPLICATE_API_TOKEN'),
             HEYGEN_API_KEY: getKeySource('HEYGEN_API_KEY'),
         });
-        setSavedToast(true);
-        setTimeout(() => setSavedToast(false), 2500);
+        toast.success('API keys saved', 'They are stored in this browser only.');
     };
 
     const handleClearAll = () => {
@@ -174,6 +179,7 @@ export const Settings: React.FC = () => {
             REPLICATE_API_TOKEN: { kind: 'idle' },
             HEYGEN_API_KEY: { kind: 'idle' },
         });
+        toast.success('Saved API keys removed');
     };
 
     return (
@@ -182,7 +188,9 @@ export const Settings: React.FC = () => {
                 <div className="w-full max-w-2xl bg-gray-900 border border-gray-800 rounded-xl p-8 shadow-2xl">
                     <h1 className="text-2xl font-bold mb-2">Settings</h1>
                     <p className="text-gray-400 text-sm mb-6">
-                        Paste API keys to use your own AI providers. Keys are stored in your browser only — never sent anywhere except the providers themselves.
+                        MiCA needs just one key to work — <strong className="text-gray-300">OpenRouter</strong>. The other two add optional extras
+                        (post images, an avatar video) and can be skipped or added any time. Keys are stored in your browser only —
+                        never sent anywhere except the providers themselves.
                     </p>
 
                     {isDemoMode && (
@@ -200,6 +208,15 @@ export const Settings: React.FC = () => {
                                     <div className="flex items-baseline justify-between gap-2">
                                         <div className="flex items-baseline gap-2">
                                             <label className="text-sm font-medium text-gray-300">{config.label}</label>
+                                            {config.requirement === 'required' ? (
+                                                <span className="text-[10px] uppercase tracking-wide font-bold text-[#FF7A00] bg-[#FF7A00]/10 border border-[#FF7A00]/40 rounded px-1.5 py-0.5">
+                                                    Required
+                                                </span>
+                                            ) : (
+                                                <span className="text-[10px] uppercase tracking-wide font-medium text-gray-400 bg-gray-800/60 border border-gray-700 rounded px-1.5 py-0.5">
+                                                    Optional
+                                                </span>
+                                            )}
                                             {source === 'browser' && (
                                                 <span className="text-[10px] uppercase tracking-wide font-medium text-orange-400 bg-orange-950/40 border border-orange-900/60 rounded px-1.5 py-0.5">
                                                     Saved in this browser
@@ -272,11 +289,6 @@ export const Settings: React.FC = () => {
                             Clear all keys
                         </Button>
                         <div className="flex items-center gap-3">
-                            {savedToast && (
-                                <span className="text-sm text-green-400 flex items-center gap-1">
-                                    <Check className="w-4 h-4" /> Saved
-                                </span>
-                            )}
                             <Button variant="primary" onClick={handleSave} disabled={isDemoMode}>
                                 Save
                             </Button>

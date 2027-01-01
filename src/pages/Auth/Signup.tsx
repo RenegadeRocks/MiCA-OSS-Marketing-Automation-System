@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { supabase } from '../../lib/supabase';
+import { MailCheck } from 'lucide-react';
+import { supabase, isSupabaseConfigured } from '../../lib/supabase';
+import { friendlyAuthError } from '../../lib/authErrors';
+import { DEMO_CONTROLS_HIDDEN } from '../../data/demoData';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Layout } from '../../components/Layout';
@@ -11,6 +14,9 @@ export const Signup: React.FC = () => {
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Set when signup succeeded but Supabase requires email confirmation
+    // before a session exists (the default for new Supabase projects).
+    const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
     const navigate = useNavigate();
 
     const handleSignup = async (e: React.FormEvent) => {
@@ -18,10 +24,10 @@ export const Signup: React.FC = () => {
         setLoading(true);
         setError(null);
 
-        // DEMO SIGNUP BACKDOOR
-        if (email === 'demo@mica.ai' && password === 'demo123') {
+        // Demo shortcut credentials — disabled on hardened deployments that
+        // hide the demo controls, so users can't get trapped in demo mode.
+        if (!DEMO_CONTROLS_HIDDEN && email === 'demo@mica.ai' && password === 'demo123') {
             localStorage.setItem('mica_demo_mode', 'true');
-            localStorage.setItem('show_demo_toast', 'true');
             window.location.href = '/create-campaign';
             return;
         }
@@ -45,37 +51,59 @@ export const Signup: React.FC = () => {
 
             if (error) throw error;
 
-            // Auto login sometimes happens, but usually requires email confirmation depending on settings.
-            // Assuming email confirmation is disabled for dev or handled via magic link, 
-            // but for now we redirect to create-campaign or show "Check your email".
-            // If session is established immediately (disabled confirmation), we are good.
-            // If not, we might need to tell user to check email.
-            // Checking if we have a session:
+            // With email confirmation ON (the Supabase default), signUp succeeds
+            // but no session exists until the user clicks the emailed link.
             const { data: { session } } = await supabase.auth.getSession();
             if (session) {
                 navigate('/create-campaign');
             } else {
-                // If email confirmation is on, session will be null
-                navigate('/login'); // Or show a message "Please check your email"
-                // For Session 1 MVP we assume simplified auth or immediate session
-                // But let's just navigate to create-campaign if we can, else login
+                setAwaitingConfirmation(true);
             }
         } catch (err: unknown) {
-            if (err instanceof Error) {
-                setError(err.message);
-            } else {
-                setError('Failed to sign up');
-            }
+            setError(friendlyAuthError(err));
         } finally {
             setLoading(false);
         }
     };
+
+    if (awaitingConfirmation) {
+        return (
+            <Layout>
+                <div className="flex items-center justify-center min-h-[calc(100vh-12rem)] px-4">
+                    <div className="w-full max-w-md bg-gray-900 border border-gray-800 rounded-xl p-8 shadow-2xl text-center">
+                        <div className="w-14 h-14 rounded-full bg-green-500/10 border border-green-500/30 flex items-center justify-center mx-auto mb-5">
+                            <MailCheck className="w-7 h-7 text-green-400" />
+                        </div>
+                        <h2 className="text-2xl font-bold mb-3">Check your email</h2>
+                        <p className="text-gray-400 text-sm leading-relaxed mb-6">
+                            We sent a confirmation link to <strong className="text-gray-200">{email}</strong>.
+                            Click the link in that email, then come back and log in.
+                            If you don't see it within a few minutes, check your spam folder.
+                        </p>
+                        <Link to="/login">
+                            <Button className="w-full">Go to Log In</Button>
+                        </Link>
+                    </div>
+                </div>
+            </Layout>
+        );
+    }
 
     return (
         <Layout>
             <div className="flex items-center justify-center min-h-[calc(100vh-12rem)] px-4">
                 <div className="w-full max-w-md bg-gray-900 border border-gray-800 rounded-xl p-8 shadow-2xl">
                     <h2 className="text-2xl font-bold text-center mb-6">Create Your Account</h2>
+
+                    {!isSupabaseConfigured && (
+                        <div className="p-3 mb-6 rounded-lg bg-amber-900/30 border border-amber-800 text-amber-200 text-sm">
+                            <strong>MiCA isn't connected to a database yet</strong>, so creating an account won't work.
+                            If you're setting MiCA up: copy <code className="font-mono text-xs">.env.example</code> to{' '}
+                            <code className="font-mono text-xs">.env</code>, fill in your Supabase URL and key
+                            (README step 1–2), and restart the app.
+                            {!DEMO_CONTROLS_HIDDEN && ' To just explore, use the Demo Mode toggle in the bottom-left corner instead.'}
+                        </div>
+                    )}
 
                     <form onSubmit={handleSignup} className="space-y-6">
                         <Input
@@ -116,7 +144,7 @@ export const Signup: React.FC = () => {
                             type="submit"
                             className="w-full"
                             isLoading={loading}
-                            disabled={loading}
+                            disabled={loading || !isSupabaseConfigured}
                         >
                             Sign Up
                         </Button>

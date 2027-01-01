@@ -21,8 +21,12 @@ interface VideoPlayerProps {
     videoStartedAt?: string;
     onCheckNow?: () => void;
     onCancel?: () => void;
+    /** Kick off (or retry) video generation — shown on skipped/failed states. */
+    onGenerate?: () => void;
     /** @deprecated use onCheckNow */
     onRetry?: () => void;
+    /** Extra status line shown in the generating panel (e.g. polling problems). */
+    notice?: string;
     className?: string;
     description?: string;
     script?: string;
@@ -37,7 +41,9 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     videoStartedAt,
     onCheckNow,
     onCancel,
+    onGenerate,
     onRetry,
+    notice,
     className,
     description,
     script,
@@ -65,6 +71,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const generating = videoStatus === 'generating' || isGenerating === true;
     const failed = videoStatus === 'failed';
     const cancelled = videoStatus === 'cancelled';
+    const skipped = videoStatus === 'skipped';
 
     // Tick the elapsed counter every second while generating.
     React.useEffect(() => {
@@ -84,20 +91,47 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
         }
     };
 
+    if (skipped) {
+        // Video is an optional feature — no HeyGen key means it simply wasn't
+        // generated. This is a neutral state, not an error.
+        return (
+            <div className={`aspect-[9/16] bg-gray-900 rounded-2xl flex flex-col items-center justify-center p-6 border border-gray-800 ${className}`}>
+                <div className="text-3xl mb-3">🎬</div>
+                <h3 className="text-white font-medium mb-2">Avatar video is off</h3>
+                <p className="text-gray-500 text-sm text-center max-w-xs mb-4">
+                    Your campaign is complete without it. To add a spoken video that walks you through
+                    this campaign, add a HeyGen key on the Settings page{onGenerate ? ', then generate it here' : ''}.
+                </p>
+                {onGenerate && (
+                    <button onClick={onGenerate} className="text-sm text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 bg-indigo-500/10 px-4 py-2 rounded-lg hover:bg-indigo-500/20 transition-colors">
+                        <Play className="w-3 h-3" /> Generate video
+                    </button>
+                )}
+            </div>
+        );
+    }
+
     if (failed || cancelled) {
         return (
             <div className={`aspect-[9/16] bg-gray-900 rounded-2xl flex flex-col items-center justify-center p-6 border border-gray-800 ${className}`}>
-                <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center mb-4">
-                    {cancelled ? <X className="w-6 h-6 text-red-400" /> : <AlertTriangle className="w-6 h-6 text-red-400" />}
+                <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mb-4">
+                    {cancelled ? <X className="w-6 h-6 text-amber-400" /> : <AlertTriangle className="w-6 h-6 text-amber-400" />}
                 </div>
                 <h3 className="text-white font-medium mb-2">
-                    {cancelled ? 'Video generation cancelled' : 'Video generation failed'}
+                    {cancelled ? 'Video generation cancelled' : "The video couldn't be generated"}
                 </h3>
-                <p className="text-gray-500 text-sm text-center max-w-xs">
+                <p className="text-gray-500 text-sm text-center max-w-xs mb-4">
                     {cancelled
-                        ? 'You can re-run the campaign to try again.'
-                        : 'HeyGen returned an error. Check your API key & credits, then re-run the campaign.'}
+                        ? 'Everything else in your campaign is unaffected.'
+                        : notice
+                            ? `${notice} The rest of your campaign is complete and unaffected.`
+                            : 'The rest of your campaign is complete and unaffected. Check your HeyGen key and credits on the Settings page, then try again.'}
                 </p>
+                {onGenerate && (
+                    <button onClick={onGenerate} className="text-sm text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 bg-indigo-500/10 px-4 py-2 rounded-lg hover:bg-indigo-500/20 transition-colors">
+                        <RefreshCw className="w-3 h-3" /> Try again
+                    </button>
+                )}
             </div>
         );
     }
@@ -116,6 +150,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     <p className="text-[11px] text-gray-500 text-center max-w-[14rem] leading-relaxed">
                         Feel free to leave this page and come back later — your video will be waiting for you.
                     </p>
+                    {notice && (
+                        <p className="text-[11px] text-amber-400 text-center max-w-[14rem] leading-relaxed mt-3">
+                            {notice}
+                        </p>
+                    )}
                 </div>
                 <div className="flex gap-2 w-full mt-4">
                     {checkNowHandler && (
@@ -327,7 +366,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({ post, onGenerate
                 </button>
                 <div className="flex flex-wrap gap-1">
                     {post.hashtags && post.hashtags.split(' ').map((tag: string, i: number) => (
-                        <span key={i} className="text-[10px] text-blue-400">{tag}</span>
+                        <span key={i} className="text-xs text-gray-400">{tag}</span>
                     ))}
                 </div>
                 {onCopy && (
