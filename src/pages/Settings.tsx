@@ -10,6 +10,7 @@ import {
     clearAllApiKeys,
     hasStoredKey,
 } from '../lib/apiKeys';
+import { REPLICATE_BASE, RELAY_MISSING_MESSAGE, isRelayResponse } from '../services/imageService';
 
 type KeySource = 'browser' | 'env' | 'unset';
 
@@ -58,14 +59,11 @@ const KEY_CONFIGS: KeyConfig[] = [
         description: 'Adds AI-generated images to your Instagram posts. Without it, posts are created with captions and hashtags only — you can add images later.',
         helpUrl: 'https://replicate.com/account/api-tokens',
         test: async (key) => {
-            // Dev: via Vite proxy. Prod: direct, which Replicate's CORS policy blocks
-            // unless the host proxies /api/replicate (not yet provided — see roadmap).
-            const url = import.meta.env.DEV
-                ? '/api/replicate/account'
-                : 'https://api.replicate.com/v1/account';
-            const res = await fetch(url, {
+            // Same-site relay; see REPLICATE_BASE in services/imageService.ts.
+            const res = await fetch(`${REPLICATE_BASE}/account`, {
                 headers: { Authorization: `Bearer ${key}` },
             });
+            if (!isRelayResponse(res)) throw new Error(RELAY_MISSING_MESSAGE);
             if (!res.ok) {
                 const body = await res.text().catch(() => '');
                 throw new Error(`HTTP ${res.status}${body ? ` — ${body.slice(0, 120)}` : ''}`);
@@ -275,7 +273,7 @@ export const Settings: React.FC = () => {
                                     {status.kind === 'error' && (
                                         <div className="flex items-start gap-1.5 text-sm text-red-400">
                                             <X className="w-4 h-4 mt-0.5 shrink-0" />
-                                            <span className="break-all">{status.message}</span>
+                                            <span className="break-words">{status.message}</span>
                                         </div>
                                     )}
                                 </div>

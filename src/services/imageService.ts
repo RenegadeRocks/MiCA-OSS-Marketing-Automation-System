@@ -1,14 +1,22 @@
 import { supabase } from '../lib/supabase';
 import { getApiKey } from '../lib/apiKeys';
 
-// Dev: hit /api/replicate/* (proxied by vite.config.ts to api.replicate.com,
-// because Replicate's API does not allow browser CORS).
-// Production: hits Replicate directly, which Replicate's CORS policy blocks
-// unless the host adds a reverse-proxy rule (not yet provided — see roadmap).
-// Failures are per-post and never block campaign generation.
-const REPLICATE_BASE = import.meta.env.DEV
-  ? '/api/replicate'
-  : 'https://api.replicate.com/v1';
+// Replicate's API doesn't allow browser (CORS) calls, so every request goes to
+// a same-site relay at /api/replicate → https://api.replicate.com/v1. The relay
+// is provided by vite.config.ts (dev + preview), public/_redirects (Netlify)
+// and docker/nginx.conf (Docker). Failures are per-post and never block
+// campaign generation.
+export const REPLICATE_BASE = '/api/replicate';
+
+export const RELAY_MISSING_MESSAGE =
+  "Image requests can't reach Replicate because this site doesn't relay them. " +
+  'Hosted copies of MiCA need the /api/replicate rule described in the README ' +
+  '(the Netlify and Docker setups include it).';
+
+// A host without the relay answers with the app's own HTML page instead of
+// Replicate's JSON.
+export const isRelayResponse = (res: Response) =>
+  (res.headers.get('content-type') || '').includes('json');
 
 interface ModelConfig {
   name: string;
@@ -93,6 +101,9 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
 
+  if (!isRelayResponse(createResponse)) {
+    throw new Error(RELAY_MISSING_MESSAGE);
+  }
   if (!createResponse.ok) {
     throw new Error(`${model.name}: HTTP ${createResponse.status} ${createResponse.statusText}`);
   }
@@ -106,9 +117,7 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
       throw new Error(`${model.name}: timed out after ${PREDICTION_TIMEOUT_MS / 60000} minutes`);
     }
     await new Promise(resolve => setTimeout(resolve, 2000));
-    const getUrl = import.meta.env.DEV
-      ? result.urls.get.replace('https://api.replicate.com/v1', '/api/replicate')
-      : result.urls.get;
+    const getUrl = result.urls.get.replace('https://api.replicate.com/v1', REPLICATE_BASE);
     const pollResponse = await fetch(getUrl, { headers: authHeader });
     result = await pollResponse.json();
   }

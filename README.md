@@ -106,6 +106,46 @@ Open `http://localhost:5173`, sign up for a local account, click the **Settings*
 
 ---
 
+## Put MiCA online (share it with others)
+
+`npm run dev` runs MiCA on your own computer. To give other people a link, deploy it one of the two ways below. Either way, first do [step 1 (Supabase)](#1-set-up-supabase-5-minutes) above. Once your site has an address, also enter it in Supabase under **Authentication → URL Configuration → Site URL**, so sign-up emails link back to your site.
+
+Each person who uses the site adds their own AI keys in **Settings**. The keys are stored in their own browser and never baked into the site.
+
+### Option 1 — Netlify (easiest: free, no server)
+
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/RenegadeRocks/MiCA-OSS-Marketing-Automation-System)
+
+1. Click the button and sign in to Netlify with GitHub. Netlify copies MiCA into your GitHub account and asks for two values: your Supabase **Project URL** and **anon public key**.
+2. Wait about two minutes for the build, then open the link Netlify gives you.
+3. Sign up, open **Settings**, and paste your OpenRouter key.
+
+To change a setting later, go to Netlify → **Site configuration → Environment variables**, then **Deploys → Trigger deploy**. Settings are baked in when the site is built, so a change only takes effect after a new deploy.
+
+### Option 2 — Your own server, with Docker (for organisations)
+
+On any Linux server with [Docker](https://docs.docker.com/engine/install/) installed:
+
+```bash
+git clone https://github.com/RenegadeRocks/MiCA-OSS-Marketing-Automation-System.git mica
+cd mica
+cp .env.example .env        # set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+docker compose up -d --build
+```
+
+MiCA is now running at `http://<your-server>:8080`. Set `MICA_PORT` in `.env` to use a different port. After editing `.env`, run `docker compose up -d --build` again. Before sharing the link, put it behind **HTTPS** (your usual reverse proxy or load balancer) so passwords never travel unencrypted. The database can be Supabase's hosted service or your own [self-hosted Supabase](https://supabase.com/docs/guides/self-hosting).
+
+### Other hosts (Vercel, Cloudflare Pages, your own web server)
+
+MiCA is a static site: `npm run build` writes it to `dist/`. Your host needs two rules:
+
+1. Serve `index.html` for any path that isn't a file, so links like `/campaigns` work on refresh.
+2. Forward `/api/replicate/*` to `https://api.replicate.com/v1/*`. Replicate refuses calls made directly from a browser, so the site relays them.
+
+Without rule 2, everything works except AI images, and the Settings page explains what's missing. [`docker/nginx.conf.template`](./docker/nginx.conf.template) and [`public/_redirects`](./public/_redirects) are working examples.
+
+---
+
 ## What MiCA does, end to end
 
 1. **DoodleMap onboarding** — an interactive prompt-builder where you describe your product, audience, dates, budget, and tone of voice. Branching follow-up questions based on what you've already said.
@@ -147,7 +187,11 @@ mica/
 │  └─ heygen-webhook-setup.md  — optional: webhook-based video status
 ├─ public/
 │  ├─ media/                   — landing-page videos
-│  └─ demo-assets/             — bundled demo images + video
+│  ├─ demo-assets/             — bundled demo images + video
+│  └─ _redirects               — Netlify routing + Replicate relay
+├─ docker/nginx.conf.template  — nginx routing + Replicate relay (Docker)
+├─ Dockerfile, docker-compose.yml — self-host with Docker
+├─ netlify.toml                — Netlify build settings (Deploy button)
 ├─ .env.example
 ├─ LICENSE
 └─ README.md
@@ -183,7 +227,7 @@ mica/
 - **Supabase Free tier** caps storage uploads at 50 MB per file. Most HeyGen videos fit comfortably (8–25 MB), but oversize videos transparently fall back to HeyGen's CDN URL (which expires after the provider's TTL). Upgrade to Supabase Pro for the 5 GB cap.
 - **HeyGen video cancellation is a soft cancel** — HeyGen has no public abort API, so the in-app "Cancel" button stops MiCA from waiting but doesn't refund the credit. The video may still appear in your HeyGen library after generation.
 - **No backend means no scheduled execution.** The "launch campaign" flow integrates with [n8n](https://n8n.io/) webhooks (optional) for actual email/WhatsApp/Instagram delivery. Without n8n, MiCA says so clearly in the launch dialog and nothing is auto-sent — you get a beautifully drafted campaign you can copy-paste into your existing tools.
-- **Data is isolated per user.** Row-level security scopes every campaign table and every private upload folder (contact lists, product documents) to the account that created it, and only the uploader can delete or replace a generated image or video — one Supabase project can serve multiple users, each seeing only their own campaigns. Generated images and videos are served from public buckets, so anyone holding a file's exact link can view it. (If your database was set up with an older copy of `schema.sql`, re-run the whole file — it's safe to re-run: older versions let any logged-in user read other users' uploaded files and the waitlist.) A shared AI key in `.env` is still readable by every user of the deployment — for multi-user installs, have each user paste their own keys in Settings instead.
+- **Data is isolated per user.** Row-level security scopes every campaign table and every private upload folder (contact lists, product documents) to the account that created it, and only the uploader can delete or replace a generated image or video — one Supabase project can serve multiple users, each seeing only their own campaigns. Generated images and videos are served from public buckets, so anyone holding a file's exact link can view it. (If your database was set up with an older copy of `schema.sql`, re-run the whole file — it's safe to re-run: older versions let any logged-in user read other users' uploaded files and the waitlist.) An AI key put in `.env` is baked into the site's code, where anyone who can open the site can read it, logged in or not. On any shared or hosted install, have each user paste their own keys in Settings instead. (The Netlify and Docker setups above never bake AI keys in.)
 
 ---
 

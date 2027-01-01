@@ -1,0 +1,44 @@
+# nginx site config for the MiCA Docker image. The nginx image fills in
+# ${NGINX_LOCAL_RESOLVERS} (this machine's DNS servers) when it starts.
+
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Replicate (image generation) doesn't allow calls from a browser, so the
+    # app sends them here and nginx forwards them to https://api.replicate.com/v1,
+    # verifying Replicate's certificate. The address is looked up again every
+    # few minutes, so a long-running server keeps working if it changes.
+    location /api/replicate/ {
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=300s ipv6=off;
+        set $replicate_host api.replicate.com;
+        rewrite ^/api/replicate/(.*)$ /v1/$1 break;
+        proxy_pass https://$replicate_host;
+        proxy_set_header Host $replicate_host;
+        proxy_set_header Cookie "";
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_read_timeout 120s;
+        client_max_body_size 1m;
+    }
+
+    # Build assets have content hashes in their names: cache them for a year.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # Single-page app: every other path serves the app (deep links, refreshes).
+    # no-cache makes browsers check for a new version after each redeploy.
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

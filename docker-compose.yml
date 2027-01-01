@@ -1,0 +1,24 @@
+# Self-host MiCA on your own computer or server:
+#   cp .env.example .env     # fill in VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+#   docker compose up -d --build
+# Then open http://localhost:8080 (or your server's address on port 8080).
+# After changing .env, run the same command again to rebuild.
+
+services:
+  mica:
+    build:
+      context: .
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:?Set VITE_SUPABASE_URL in .env}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:?Set VITE_SUPABASE_ANON_KEY in .env}
+        VITE_OPENROUTER_MODEL: ${VITE_OPENROUTER_MODEL:-}
+        # Demo controls are hidden on servers unless you set this to false.
+        VITE_HIDE_DEMO_CONTROLS: ${VITE_HIDE_DEMO_CONTROLS:-true}
+        VITE_FORCE_DEMO_MODE: ${VITE_FORCE_DEMO_MODE:-}
+        VITE_N8N_CAMPAIGN_LAUNCH_WEBHOOK: ${VITE_N8N_CAMPAIGN_LAUNCH_WEBHOOK:-}
+        VITE_N8N_SEND_TEST_EMAIL_WEBHOOK: ${VITE_N8N_SEND_TEST_EMAIL_WEBHOOK:-}
+        # AI keys are deliberately not passed: anything baked into the site can
+        # be read by anyone who opens it. Each user adds their keys in Settings.
+    ports:
+      - "${MICA_PORT:-8080}:80"
+    restart: unless-stopped
