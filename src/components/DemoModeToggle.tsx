@@ -38,7 +38,16 @@ export const DemoModeToggle: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    if (!isVisible) return null;
+    // The amber DEMO MODE pill must stay visible whenever demo mode is active —
+    // even on deployments that hide the toggle — so nobody can end up looking
+    // at fake data without an on-screen indicator.
+    if (!isVisible) {
+        return isDemoMode ? (
+            <div className="fixed bottom-4 left-4 bg-amber-500 text-black text-[10px] font-bold flex items-center gap-2 z-[100] rounded-full px-3 py-1 shadow-md">
+                <span>🎮 DEMO MODE</span>
+            </div>
+        ) : null;
+    }
 
     return (
         <>

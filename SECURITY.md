@@ -44,7 +44,7 @@ If you find an RLS bypass that lets a logged-in user read another user's data, *
 
 ### Demo mode
 
-Demo mode bypasses Supabase auth entirely and uses bundled local data. This is **intentional** so users can try MiCA without setup. Demo mode should never be enabled in a production / public deployment — the build flag `VITE_HIDE_DEMO_TOGGLE` exists for that purpose.
+Demo mode bypasses Supabase auth entirely and uses bundled local data. This is **intentional** so users can try MiCA without setup. Demo mode should never be enabled in a production / public deployment — set the build flag `VITE_HIDE_DEMO_CONTROLS=true` to remove the toggle, the keyboard shortcut, and the demo login shortcut (`demo@mica.ai`) from the build. If demo mode is somehow active anyway, an amber "DEMO MODE" pill is always shown on screen.
 
 If you find a way to invoke real provider API calls from demo mode (which would burn through someone else's quota), **that is a vulnerability** — please report it.
 

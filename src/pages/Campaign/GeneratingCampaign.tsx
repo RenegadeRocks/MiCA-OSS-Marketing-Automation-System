@@ -8,7 +8,9 @@ import { callAIStructured } from '../../services/aiService';
 import { generateImage } from '../../services/imageService';
 import { buildImagePrompt } from '../../services/imagePromptBuilder';
 import { startVideo } from '../../services/videoService';
-import { HEYGEN_CONFIG } from '../../config/heygen';
+import { generateVideoAgentPrompt } from '../../services/videoScript';
+import { hasApiKey } from '../../lib/apiKeys';
+import { getCampaignDuration } from './DoodleMap/dateBounds';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN } from '../../data/demoData';
 import MiCALogo from '../../components/MiCALogo';
 import { useAnimationContext } from '../../context/AnimationContext';
@@ -68,11 +70,30 @@ const STEPS = [
     { id: 'finalize', label: 'Finalizing campaign plan...' }
 ];
 
+/**
+ * The step list for a real (non-demo) run, shaped by which optional keys are
+ * present. Video and images are optional features — when their key is absent
+ * the corresponding steps simply don't run (and don't appear), instead of
+ * failing or faking success.
+ */
+function buildRunSteps(videoEnabled: boolean, imagesEnabled: boolean) {
+    return STEPS
+        .filter(s => s.id !== 'video_script') // script is generated alongside the video, in the background
+        .filter(s => videoEnabled || s.id !== 'video')
+        .filter(s => imagesEnabled || s.id !== 'images')
+        .map(s => s.id === 'video'
+            ? { ...s, label: 'Starting avatar video... (finishes in the background, ~9 mins)' }
+            : s);
+}
+
 export const GeneratingCampaign: React.FC = () => {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const [campaign, setCampaign] = useState<Campaign | null>(null);
-    const [currentStep, setCurrentStep] = useState(0); // 0 to STEPS.length - 1
+    // Steps actually shown/run this session. Demo runs use the full STEPS list;
+    // real runs drop the optional video/images steps when their key is absent.
+    const [activeSteps, setActiveSteps] = useState(STEPS);
+    const [currentStep, setCurrentStep] = useState(0); // index into activeSteps
     const [completedSteps, setCompletedSteps] = useState<string[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [progressText, setProgressText] = useState("");
@@ -96,7 +117,7 @@ export const GeneratingCampaign: React.FC = () => {
     // Update Eyeball progress and gaze whenever currentStep changes
     useEffect(() => {
         // Calculate progress (0 to 1)
-        const progress = Math.min((currentStep + 1) / STEPS.length, 1);
+        const progress = Math.min((currentStep + 1) / activeSteps.length, 1);
         setGenerationProgress(progress);
 
         // Calculate DOM position of current step for Eyeball to look at
@@ -106,7 +127,7 @@ export const GeneratingCampaign: React.FC = () => {
             // Point roughly at the center-left of the step element
             setGazeTarget({ x: rect.left + 50, y: rect.top + rect.height / 2 });
         }
-    }, [currentStep, setGenerationProgress, setGazeTarget]);
+    }, [currentStep, activeSteps, setGenerationProgress, setGazeTarget]);
 
     useEffect(() => {
         fetchCampaign();
@@ -245,12 +266,7 @@ export const GeneratingCampaign: React.FC = () => {
         }
 
         // 3. Calculate campaign duration from launch date
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const launchDate = new Date(campaignData.launch_date || Date.now());
-        launchDate.setHours(0, 0, 0, 0);
-        const diffDays = Math.ceil((launchDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-        const campaignDuration = Math.min(45, Math.max(1, diffDays));
+        const campaignDuration = getCampaignDuration(campaignData.launch_date);
 
         return {
             productDocContent,
@@ -266,6 +282,15 @@ export const GeneratingCampaign: React.FC = () => {
         generationStartedRef.current = true;
         setError(null);
 
+        // Optional features are driven by which keys the user has. Only
+        // OpenRouter is required; video (HeyGen) and images (Replicate) are
+        // skipped cleanly when their key is absent.
+        const videoEnabled = hasApiKey('HEYGEN_API_KEY');
+        const imagesEnabled = hasApiKey('REPLICATE_API_TOKEN');
+        const runSteps = buildRunSteps(videoEnabled, imagesEnabled);
+        setActiveSteps(runSteps);
+        const goToStep = (id: string) => setCurrentStep(Math.max(0, runSteps.findIndex(s => s.id === id)));
+
         try {
             // Update status to generating
             await supabase.from('campaigns').update({ status: 'generating' }).eq('id', campaignData.id);
@@ -275,45 +300,61 @@ export const GeneratingCampaign: React.FC = () => {
             const context = await prepareContext(campaignData);
 
             // 1. Marketing Strategy
-            setCurrentStep(0);
+            goToStep('strategy');
             const strategy = await generateStrategy(campaignData, context);
             setCompletedSteps(prev => [...prev, 'strategy']);
 
             // 2. Email Templates
-            setCurrentStep(1);
+            goToStep('emails');
             await generateEmails(campaignData, strategy, context);
             setCompletedSteps(prev => [...prev, 'emails']);
 
             // 3. WhatsApp & Social Content
-            setCurrentStep(2);
+            goToStep('content');
             await generateContent(campaignData, strategy, context);
             setCompletedSteps(prev => [...prev, 'content']);
 
-            // 4. Image Generation
-            setCurrentStep(3);
-            await generateImages(campaignData);
-            setCompletedSteps(prev => [...prev, 'images']);
+            // 4. Image Generation (optional — needs a Replicate key)
+            if (imagesEnabled) {
+                goToStep('images');
+                await generateImages(campaignData);
+                setCompletedSteps(prev => [...prev, 'images']);
+            }
 
-            // 5. Video Script
-            setCurrentStep(4);
-            const script = await generateVideoScript(campaignData, strategy);
-            setCompletedSteps(prev => [...prev, 'video_script']);
+            // 5. Avatar video (optional — needs a HeyGen key). Set the status
+            // now so the dashboard shows 'generating' immediately; the paid
+            // HeyGen job itself starts only after finalize succeeds, so a retry
+            // after a late failure can never start (and bill) a second video.
+            if (videoEnabled) {
+                goToStep('video');
+                await supabase.from('campaigns').update({
+                    video_status: 'generating',
+                    video_started_at: new Date().toISOString(),
+                    heygen_video_id: null,
+                }).eq('id', campaignData.id);
+                setCompletedSteps(prev => [...prev, 'video']);
+            } else {
+                // Record the explicit choice so the dashboard shows a neutral
+                // "video is off" state instead of an error.
+                await supabase.from('campaigns').update({ video_status: 'skipped' }).eq('id', campaignData.id);
+            }
 
-            // 6. Video Generation (fire-and-forget — don't block the user)
-            setCurrentStep(5);
-            // Set video_status BEFORE firing background task so dashboard sees 'generating' immediately
-            await supabase.from('campaigns').update({ video_status: 'generating' }).eq('id', campaignData.id);
-            // Start video generation in the background — it updates the DB when done.
-            // We don't await it because HeyGen takes 7-9 minutes.
-            generateCampaignVideo(campaignData, script).catch(err => {
-                console.error("Background video generation failed:", err);
-            });
-            setCompletedSteps(prev => [...prev, 'video']);
-
-            // 7. Finalize
-            setCurrentStep(6);
+            // 6. Finalize
+            goToStep('finalize');
             await finalizeCampaign(campaignData.id, strategy);
             setCompletedSteps(prev => [...prev, 'finalize']);
+
+            // Script + HeyGen job run in the background: a failure in this
+            // optional step can never break the already-complete campaign.
+            if (videoEnabled) {
+                (async () => {
+                    const script = await generateVideoScript(campaignData, strategy);
+                    await generateCampaignVideo(campaignData, script);
+                })().catch(async err => {
+                    console.error("Background video generation failed:", err);
+                    await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaignData.id);
+                });
+            }
 
             // Done!
             setTimeout(() => {
@@ -358,7 +399,7 @@ MARKETING BUDGET (this is the client's ad spend — NOT the product price): ₹$
 CAMPAIGN TONE: ${toneDescription}
 CHANNELS TO USE: ${channelList}
 CAMPAIGN DURATION: ${context.campaignDuration} days (campaign starts today and must build up TO the launch date)
-LAUNCH DATE: ${campaignData.launch_date || 'Immediately'}
+LAUNCH DATE: ${campaignData.launch_date || 'No fixed date. Do not invent one; build momentum across the campaign duration instead'}
 ${contactInfo}
 
 === YOUR TASK ===
@@ -564,6 +605,8 @@ Rules:
             ...e
         }));
 
+        // Clear any rows from a previous (failed) run so retries never duplicate.
+        await supabase.from('email_templates').delete().eq('campaign_id', campaignData.id);
         const { error } = await supabase.from('email_templates').insert(emailsToInsert);
         if (error) throw error;
     };
@@ -647,6 +690,8 @@ Content Rules:
                     campaign_id: campaignData.id,
                     ...m
                 }));
+                // Clear any rows from a previous (failed) run so retries never duplicate.
+                await supabase.from('whatsapp_messages').delete().eq('campaign_id', campaignData.id);
                 const { error } = await supabase.from('whatsapp_messages').insert(waToInsert);
                 if (error) throw error;
             }
@@ -726,6 +771,8 @@ Content Rules:
                     ...p,
                     platform: 'instagram'
                 }));
+                // Clear any rows from a previous (failed) run so retries never duplicate.
+                await supabase.from('social_posts').delete().eq('campaign_id', campaignData.id);
                 const { error } = await supabase.from('social_posts').insert(postsToInsert);
                 if (error) throw error;
             }
@@ -734,6 +781,9 @@ Content Rules:
 
     // --- API CALL 4: IMAGES ---
     const generateImages = async (campaignData: Campaign) => {
+
+        // Clear image records from a previous (failed) run so retries never duplicate.
+        await supabase.from('generated_images').delete().eq('campaign_id', campaignData.id);
 
         // Fetch posts that need images
         const { data: posts } = await supabase
@@ -783,140 +833,44 @@ Content Rules:
     };
 
     // --- API CALL 5: VIDEO SCRIPT ---
+    // The prompt lives in services/videoScript.ts so the Dashboard's
+    // "Generate video" button can reuse it for campaigns created without a key.
     const generateVideoScript = async (campaignData: Campaign, strategy: Strategy) => {
-        const creatorName = campaignData.creator_name || 'Business Owner';
-
-        const userPrompt = `CONTEXT:
-CREATOR_NAME: ${creatorName}
-PRODUCT: ${campaignData.product_name}
-STRATEGY SUMMARY: ${strategy.strategy_summary}
-CHANNELS: ${campaignData.recommended_channels.join(', ')}
-
-Please write the detailed Video Agent prompt.`;
-
-        const systemPrompt = `You are an expert video director for AI marketing campaigns. Write a comprehensive prompt for the HeyGen Video Agent.
-
-The prompt must follow this EXACT structure:
-
-Create a [Duration]-second vertical (9:16) video with [Avatar Description]. Background: [Background Description].
-
-TONE: [One sentence describing the emotional tone and delivery style — e.g. "Conversational friend explaining over chai, excited FOR the client"]
-
----
-
-SCRIPT:
-
-[SCENE 1 - Opening (0-12 seconds)]
-Avatar speaks with [Emotion/Tone]:
-"[Spoken words]"
-[Visual: Text overlay or action description]
-
-[SCENE 2 - The Problem (12-25 seconds)]
-Avatar speaks:
-"[Spoken words]"
-[Visual: ...]
-
-[SCENE 3 - The Strategy & Channels (25-50 seconds)]
-Avatar gestures:
-"[Spoken words]"
-[Visual: Split screen or animation description]
-
-[SCENE 4 - Results/Closing (50-65 seconds)]
-Avatar speaks:
-"[Spoken words]"
-[Visual: Final frame description]
-
----
-
-VISUAL NOTES FOR VIDEO AGENT:
-- [Specific note about avatar behavior/gestures]
-- [Text overlay timing and font style]
-- [Transition style]
-- [Background music direction]
-- Color scheme: [Specific colors matching the product/brand]
-
-Requirements:
-1. Format: Vertical (9:16) aspect ratio for mobile viewing.
-2. Avatar: Professional Indian male or female (based on brand tone), 30-38 years, smart casual attire. Confident and approachable.
-3. Background: Modern home studio or office, plants, soft warm lighting.
-4. Script Content & Tone:
-   - Address the Creator: Start with "Namaste ${creatorName}!" or "Hello ${creatorName}!"
-   - Acknowledge their specific product (${campaignData.product_name}) and their audience's real challenge
-   - Present the campaign as the solution MiCA has built FOR THEM
-   - Walk through the specific channel strategy as concrete tools working for them
-   - Include timecodes on all scene headings
-   - End with a motivating, personal closing line
-   - Style: Warm, encouraging — like a knowledgeable friend over chai
-5. Duration: 60-75 seconds total.
-6. Include ALL: scene timecodes, avatar direction, visual cues, and the full VISUAL NOTES section.
-
-Return the entire formatted text block — including the opening 'Create a...' line, TONE line, all SCRIPT scenes with timecodes and visual directions, and the VISUAL NOTES section. This is NOT just spoken words — it is the full director's brief.`;
-
-        const scriptJson = await callAIStructured<{ video_agent_prompt: string }>({
-            systemPrompt,
-            userPrompt,
-            temperature: 0.7,
-            maxTokens: 2000,
-            schemaName: "save_video_agent_prompt",
-            schemaDescription: "Save the full video agent director's brief.",
-            schema: {
-                type: "object",
-                required: ["video_agent_prompt"],
-                properties: {
-                    video_agent_prompt: { type: "string" }
-                }
-            }
+        const script = await generateVideoAgentPrompt({
+            creator_name: campaignData.creator_name,
+            product_name: campaignData.product_name,
+            strategy_summary: strategy.strategy_summary,
+            recommended_channels: campaignData.recommended_channels,
         });
 
-        await supabase.from('campaigns').update({ video_script: scriptJson.video_agent_prompt }).eq('id', campaignData.id);
-        return scriptJson.video_agent_prompt;
+        await supabase.from('campaigns').update({ video_script: script }).eq('id', campaignData.id);
+        return script;
     };
 
     // --- API CALL 6: VIDEO GENERATION (kick off only) ---
     // We only START the video here — completion polling happens on the Dashboard.
     // This means the user can close the tab the moment HeyGen accepts the job
     // and the Dashboard will pick up polling whenever they return.
+    // Errors propagate to the background wrapper in startGeneration, which
+    // marks video_status='failed' without touching the rest of the campaign.
     const generateCampaignVideo = async (campaignData: Campaign, script: string) => {
-        // HeyGen Fallback Logic — used when API is disabled (dev mode, no credits, etc.)
-        if (!HEYGEN_CONFIG.API_ENABLED) {
-            await supabase.from('campaigns').update({
-                video_url: HEYGEN_CONFIG.FALLBACK_VIDEO_URL,
-                video_status: 'fallback'
-            }).eq('id', campaignData.id);
-            return;
-        }
+        // Initiate generation and persist the video_id immediately. Once
+        // this row is written, the job is recoverable from any session.
+        const videoId = await startVideo({ prompt: script });
+        await supabase.from('campaigns').update({
+            heygen_video_id: videoId,
+        }).eq('id', campaignData.id);
 
-        try {
-            // Mark as generating + record start time BEFORE calling HeyGen,
-            // so the Dashboard's elapsed-time UI works even if start succeeds
-            // but our follow-up update fails for any reason.
-            await supabase.from('campaigns').update({
-                video_status: 'generating',
-                video_started_at: new Date().toISOString(),
-            }).eq('id', campaignData.id);
-
-            // Initiate generation and persist the video_id immediately. Once
-            // this row is written, the job is recoverable from any session.
-            const videoId = await startVideo({ prompt: script });
-            await supabase.from('campaigns').update({
-                heygen_video_id: videoId,
-            }).eq('id', campaignData.id);
-
-            // We DO NOT poll here. The user is free to close the tab — the
-            // Dashboard will resume polling using heygen_video_id whenever
-            // the campaign is opened next.
-
-        } catch (err) {
-            console.error("Video Generation kick-off failed:", err);
-            await supabase.from('campaigns').update({
-                video_status: 'failed'
-            }).eq('id', campaignData.id);
-        }
+        // We DO NOT poll here. The user is free to close the tab — the
+        // Dashboard will resume polling using heygen_video_id whenever
+        // the campaign is opened next.
     };
 
     // --- API CALL 7: FINALIZE ---
     const finalizeCampaign = async (campaignId: string, _strategy: Strategy) => {
-        await supabase.from('campaigns').update({ status: 'plan_ready' }).eq('id', campaignId);
+        // Must throw: the paid video job starts only once this has been saved.
+        const { error } = await supabase.from('campaigns').update({ status: 'plan_ready' }).eq('id', campaignId);
+        if (error) throw new Error(`Failed to save the campaign: ${error.message}`);
     };
 
 
@@ -949,13 +903,13 @@ Return the entire formatted text block — including the opening 'Create a...' l
                     </div>
                     <h1 className="text-3xl font-bold mb-3">Creating Your Campaign</h1>
                     <p className="text-gray-400 max-w-lg mx-auto">
-                        MiCA is designing your assets, generating images, and producing your strategy video.
+                        MiCA is building your strategy and creating every campaign asset.
                     </p>
                 </div>
 
                 <div className="w-full max-w-md bg-gray-900/60 backdrop-blur-md border border-white/5 rounded-2xl p-8 shadow-[0_0_40px_rgba(0,0,0,0.5)]">
                     <div className="space-y-6">
-                        {STEPS.map((step, index) => {
+                        {activeSteps.map((step, index) => {
                             const isCompleted = completedSteps.includes(step.id);
                             const isCurrent = currentStep === index && !error;
                             // const isPending = !isCompleted && !isCurrent;
