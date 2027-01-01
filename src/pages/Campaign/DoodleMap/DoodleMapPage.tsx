@@ -8,6 +8,7 @@ import { useEyeballMood } from '../../../contexts/EyeballMoodContext';
 import { supabase } from '../../../lib/supabase';
 import { hasApiKey } from '../../../lib/apiKeys';
 import { Navbar } from '../../../components/Navbar';
+import { CampaignSteps } from '../../../components/CampaignSteps';
 import DoodleCanvas from './DoodleCanvas';
 import { MICA_ORANGE, STEP_TOTAL } from './constants';
 import { daysFromToday } from './dateBounds';
@@ -489,13 +490,16 @@ const DoodleMapPage: React.FC = () => {
 
       <div style={{
         position: 'fixed',
-        top: 40 + demoBannerHeight + 12,
-        left: 32,
+        top: 40 + demoBannerHeight,
+        left: 0,
+        right: 0,
         zIndex: 100,
-        pointerEvents: 'auto',
         fontSize: 22,
         lineHeight: 1.3,
-      }}>
+        background: 'rgba(15,18,32,0.72)',
+        backdropFilter: 'blur(8px)',
+        WebkitBackdropFilter: 'blur(8px)',
+      }} className="px-4 sm:px-8 py-3 flex flex-col lg:flex-row lg:items-center gap-x-12 gap-y-2">
         <span style={{
           fontFamily: "'Inter', sans-serif",
           fontWeight: 400,
@@ -503,6 +507,7 @@ const DoodleMapPage: React.FC = () => {
         }}>
           Create new marketing campaign
         </span>
+        <CampaignSteps current={1} />
       </div>
 
       <div style={{

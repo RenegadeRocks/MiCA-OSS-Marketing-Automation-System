@@ -226,24 +226,27 @@ const simulateDay1Execution = async (campaignId: string) => {
     console.log(`[Demo Simulation] Day 1 completed (mock).`);
 };
 
-export const pauseCampaign = async (campaignId: string) => {
-    await supabase.from('campaigns').update({ status: 'paused' }).eq('id', campaignId);
+/** Throws if either write fails, so the UI never reports a pause that didn't happen. */
+const setCampaignRunState = async (
+    campaignId: string,
+    campaignStatus: 'paused' | 'executing',
+    from: 'scheduled' | 'paused',
+    to: 'scheduled' | 'paused'
+) => {
+    if (campaignId.startsWith('demo-')) return { success: true };
 
-    await supabase.from('execution_schedule')
-        .update({ status: 'paused' })
+    const { error: campaignError } = await supabase.from('campaigns').update({ status: campaignStatus }).eq('id', campaignId);
+    if (campaignError) throw new Error(campaignError.message);
+
+    const { error: scheduleError } = await supabase.from('execution_schedule')
+        .update({ status: to })
         .eq('campaign_id', campaignId)
-        .eq('status', 'scheduled');
+        .eq('status', from);
+    if (scheduleError) throw new Error(scheduleError.message);
 
     return { success: true };
 };
 
-export const resumeCampaign = async (campaignId: string) => {
-    await supabase.from('campaigns').update({ status: 'executing' }).eq('id', campaignId);
+export const pauseCampaign = (campaignId: string) => setCampaignRunState(campaignId, 'paused', 'scheduled', 'paused');
 
-    await supabase.from('execution_schedule')
-        .update({ status: 'scheduled' })
-        .eq('campaign_id', campaignId)
-        .eq('status', 'paused');
-
-    return { success: true };
-};
+export const resumeCampaign = (campaignId: string) => setCampaignRunState(campaignId, 'executing', 'paused', 'scheduled');

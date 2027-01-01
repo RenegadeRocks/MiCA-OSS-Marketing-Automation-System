@@ -366,7 +366,7 @@ export const SocialPostCard: React.FC<SocialPostCardProps> = ({ post, onGenerate
                 </button>
                 <div className="flex flex-wrap gap-1">
                     {post.hashtags && post.hashtags.split(' ').map((tag: string, i: number) => (
-                        <span key={i} className="text-[10px] text-blue-400">{tag}</span>
+                        <span key={i} className="text-xs text-gray-400">{tag}</span>
                     ))}
                 </div>
                 {onCopy && (

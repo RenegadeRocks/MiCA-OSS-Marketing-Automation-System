@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Layout } from '../../components/Layout';
+import { CampaignSteps } from '../../components/CampaignSteps';
 import { callAIStructured } from '../../services/aiService';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN, DEMO_TONE_VARIANTS } from '../../data/demoData';
 
@@ -336,6 +337,7 @@ Generate the tone preview samples now.`;
     return (
         <Layout>
             <div className="container mx-auto px-4 py-8 max-w-6xl">
+                <CampaignSteps current={2} className="mb-8" />
 
                 {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">

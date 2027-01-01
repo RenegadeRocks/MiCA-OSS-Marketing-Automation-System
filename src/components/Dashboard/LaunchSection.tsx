@@ -169,10 +169,14 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                             <h2 className="text-2xl md:text-3xl font-bold text-white mb-2 leading-tight">
                                 MiCA has created your personalized strategy. Check it out!
                             </h2>
-                            <div className="flex items-center gap-2 text-[#FF7A00] font-medium text-lg mt-2 animate-bounce">
-                                <span>Scroll down to review</span>
+                            <button
+                                type="button"
+                                onClick={() => document.getElementById('campaign-strategy')?.scrollIntoView({ behavior: 'smooth' })}
+                                className="flex items-center gap-2 text-[#FF7A00] hover:text-[#FFA04D] font-medium text-lg mt-2 rounded focus-visible:outline-2 focus-visible:outline-[#FF7A00]"
+                            >
+                                Review the strategy
                                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" /></svg>
-                            </div>
+                            </button>
                         </div>
                     </div>
 
@@ -184,10 +188,10 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                         >
                             <Rocket className="w-5 h-5 text-white" /> LAUNCH CAMPAIGN NOW
                         </Button>
-                        <p className="text-xs text-indigo-300/50 mt-2 text-right">
+                        <p className="text-sm text-gray-400 mt-2 text-right">
                             {recipientCount > 0
-                                ? `${recipientCount} recipients • ${recommendedChannels.length} channels`
-                                : `${recommendedChannels.length} channels planned`}
+                                ? `To ${recipientCount.toLocaleString()} recipients on ${recommendedChannels.length} channels`
+                                : `${recommendedChannels.length} channels planned, no contacts added yet`}
                         </p>
                     </div>
                 </div>

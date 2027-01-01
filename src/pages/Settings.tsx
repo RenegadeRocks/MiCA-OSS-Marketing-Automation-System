@@ -3,6 +3,7 @@ import { Check, X, Loader2, ExternalLink } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { useToast } from '../context/ToastContext';
 import {
     type ApiKeyName,
     getApiKey,
@@ -115,7 +116,7 @@ export const Settings: React.FC = () => {
         HEYGEN_API_KEY: { kind: 'idle' },
     });
 
-    const [savedToast, setSavedToast] = useState(false);
+    const toast = useToast();
 
     const updateValue = (name: ApiKeyName, val: string) => {
         setValues((v) => ({ ...v, [name]: val }));
@@ -155,8 +156,7 @@ export const Settings: React.FC = () => {
             REPLICATE_API_TOKEN: getKeySource('REPLICATE_API_TOKEN'),
             HEYGEN_API_KEY: getKeySource('HEYGEN_API_KEY'),
         });
-        setSavedToast(true);
-        setTimeout(() => setSavedToast(false), 2500);
+        toast.success('API keys saved', 'They are stored in this browser only.');
     };
 
     const handleClearAll = () => {
@@ -179,6 +179,7 @@ export const Settings: React.FC = () => {
             REPLICATE_API_TOKEN: { kind: 'idle' },
             HEYGEN_API_KEY: { kind: 'idle' },
         });
+        toast.success('Saved API keys removed');
     };
 
     return (
@@ -288,11 +289,6 @@ export const Settings: React.FC = () => {
                             Clear all keys
                         </Button>
                         <div className="flex items-center gap-3">
-                            {savedToast && (
-                                <span className="text-sm text-green-400 flex items-center gap-1">
-                                    <Check className="w-4 h-4" /> Saved
-                                </span>
-                            )}
                             <Button variant="primary" onClick={handleSave} disabled={isDemoMode}>
                                 Save
                             </Button>

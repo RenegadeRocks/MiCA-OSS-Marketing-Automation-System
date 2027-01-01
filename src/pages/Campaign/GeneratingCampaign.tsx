@@ -4,6 +4,7 @@ import { Sparkles, CheckCircle2, Circle, AlertCircle, Loader2 } from 'lucide-rea
 import { supabase } from '../../lib/supabase';
 import { Button } from '../../components/ui/Button';
 import { Layout } from '../../components/Layout';
+import { CampaignSteps } from '../../components/CampaignSteps';
 import { callAIStructured } from '../../services/aiService';
 import { generateImage } from '../../services/imageService';
 import { buildImagePrompt } from '../../services/imagePromptBuilder';
@@ -895,6 +896,7 @@ Content Rules:
     return (
         <Layout>
             <div className="flex flex-col items-center justify-center min-h-[80vh] px-4 pt-10">
+                <CampaignSteps current={3} className="mb-8 w-full sm:w-auto" />
                 <div className="mb-8 md:mb-12 w-full z-20 relative text-center">
                     <MiCALogo variant="header" />
                 </div>
