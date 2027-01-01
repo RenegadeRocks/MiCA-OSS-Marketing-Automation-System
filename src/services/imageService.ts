@@ -1,11 +1,26 @@
 import { supabase } from '../lib/supabase';
 import { getApiKey } from '../lib/apiKeys';
 
-// Dev: hit /api/replicate/* (proxied by vite.config.ts to api.replicate.com).
-// Production: hit Replicate directly. Replicate's API supports browser CORS.
-const REPLICATE_BASE = import.meta.env.DEV
-  ? '/api/replicate'
-  : 'https://api.replicate.com/v1';
+// Replicate's API doesn't allow browser (CORS) calls, so every request goes to
+// a same-site relay at /api/replicate → https://api.replicate.com/v1. The relay
+// is provided by vite.config.ts (dev + preview), public/_redirects (Netlify)
+// and docker/nginx.conf.template (Docker). Failures are per-post and never block
+// campaign generation.
+export const REPLICATE_BASE = '/api/replicate';
+
+export const RELAY_MISSING_MESSAGE =
+  "Image requests can't reach Replicate because this site doesn't relay them. " +
+  'Hosted copies of MiCA need the /api/replicate rule described in the README ' +
+  '(the Netlify and Docker setups include it).';
+
+// A host without the relay answers with a web page (or a 404/405) instead of
+// Replicate's JSON. Busy and server errors can also be web pages, but they mean
+// the relay is there and having trouble.
+export const isRelayMissing = (res: Response) =>
+  !isJson(res) && res.status !== 429 && res.status < 500;
+
+const isJson = (res: Response) =>
+  (res.headers.get('content-type') || '').includes('json');
 
 interface ModelConfig {
   name: string;
@@ -68,6 +83,10 @@ interface ImageGenerationOptions {
   height?: number;
 }
 
+// Hard ceiling per prediction so one stuck Replicate job can't hang the whole
+// campaign generation loop forever.
+const PREDICTION_TIMEOUT_MS = 3 * 60 * 1000;
+
 async function runPrediction(model: ModelConfig, prompt: string): Promise<string> {
   const apiToken = getApiKey('REPLICATE_API_TOKEN');
   const authHeader = { 'Authorization': `Bearer ${apiToken}` };
@@ -86,24 +105,37 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
 
+  if (isRelayMissing(createResponse)) {
+    throw new Error(RELAY_MISSING_MESSAGE);
+  }
   if (!createResponse.ok) {
     throw new Error(`${model.name}: HTTP ${createResponse.status} ${createResponse.statusText}`);
   }
 
   let result = await createResponse.json();
 
-  // Poll until completed or failed
-  while (result.status !== 'succeeded' && result.status !== 'failed') {
+  // Poll until the prediction reaches a terminal state, with a hard timeout.
+  const startedAt = Date.now();
+  while (result.status !== 'succeeded' && result.status !== 'failed' && result.status !== 'canceled') {
+    if (Date.now() - startedAt > PREDICTION_TIMEOUT_MS) {
+      throw new Error(`${model.name}: timed out after ${PREDICTION_TIMEOUT_MS / 60000} minutes`);
+    }
     await new Promise(resolve => setTimeout(resolve, 2000));
-    const getUrl = import.meta.env.DEV
-      ? result.urls.get.replace('https://api.replicate.com/v1', '/api/replicate')
-      : result.urls.get;
-    const pollResponse = await fetch(getUrl, { headers: authHeader });
+    // A dropped connection or a busy server doesn't mean the image failed, so
+    // keep waiting for it: moving on would pay for a second one.
+    const pollResponse = await fetch(`${REPLICATE_BASE}/predictions/${result.id}`, {
+      headers: authHeader,
+    }).catch(() => null);
+    if (!pollResponse || pollResponse.status === 429 || pollResponse.status >= 500) continue;
+    if (isRelayMissing(pollResponse)) throw new Error(RELAY_MISSING_MESSAGE);
+    if (!pollResponse.ok) {
+      throw new Error(`${model.name}: HTTP ${pollResponse.status} while waiting for the image`);
+    }
     result = await pollResponse.json();
   }
 
-  if (result.status === 'failed') {
-    throw new Error(`${model.name}: generation failed — ${result.error || 'unknown error'}`);
+  if (result.status === 'failed' || result.status === 'canceled') {
+    throw new Error(`${model.name}: generation ${result.status} — ${result.error || 'unknown error'}`);
   }
 
   return Array.isArray(result.output) ? result.output[0] : result.output;
@@ -114,6 +146,10 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
  * it to Supabase Storage so the URL persists (Replicate URLs expire ~1 hour).
  */
 export async function generateImage({ prompt }: ImageGenerationOptions): Promise<string> {
+  if (!getApiKey('REPLICATE_API_TOKEN')) {
+    throw new Error('No Replicate key is set — add one on the Settings page to generate images.');
+  }
+
   let lastError: Error = new Error('All image generation models failed');
 
   for (const model of IMAGE_MODELS) {

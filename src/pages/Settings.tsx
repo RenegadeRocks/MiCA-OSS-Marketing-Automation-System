@@ -10,6 +10,7 @@ import {
     clearAllApiKeys,
     hasStoredKey,
 } from '../lib/apiKeys';
+import { REPLICATE_BASE, RELAY_MISSING_MESSAGE, isRelayMissing } from '../services/imageService';
 
 type KeySource = 'browser' | 'env' | 'unset';
 
@@ -28,6 +29,7 @@ type TestStatus =
 interface KeyConfig {
     name: ApiKeyName;
     label: string;
+    requirement: 'required' | 'optional';
     description: string;
     helpUrl: string;
     test: (key: string) => Promise<void>; // throws on failure
@@ -37,7 +39,8 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'OPENROUTER_API_KEY',
         label: 'OpenRouter API key',
-        description: 'Used for AI text generation (campaign copy, strategy, scripts).',
+        requirement: 'required',
+        description: 'Writes everything in your campaign — strategy, emails, WhatsApp messages, Instagram captions. This is the only key MiCA needs.',
         helpUrl: 'https://openrouter.ai/keys',
         test: async (key) => {
             const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
@@ -52,16 +55,15 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'REPLICATE_API_TOKEN',
         label: 'Replicate API token',
-        description: 'Used for image generation (campaign visuals).',
+        requirement: 'optional',
+        description: 'Adds AI-generated images to your Instagram posts. Without it, posts are created with captions and hashtags only — you can add images later.',
         helpUrl: 'https://replicate.com/account/api-tokens',
         test: async (key) => {
-            // Dev: via Vite proxy. Prod: direct (Replicate supports browser CORS).
-            const url = import.meta.env.DEV
-                ? '/api/replicate/account'
-                : 'https://api.replicate.com/v1/account';
-            const res = await fetch(url, {
+            // Same-site relay; see REPLICATE_BASE in services/imageService.ts.
+            const res = await fetch(`${REPLICATE_BASE}/account`, {
                 headers: { Authorization: `Bearer ${key}` },
             });
+            if (isRelayMissing(res)) throw new Error(RELAY_MISSING_MESSAGE);
             if (!res.ok) {
                 const body = await res.text().catch(() => '');
                 throw new Error(`HTTP ${res.status}${body ? ` — ${body.slice(0, 120)}` : ''}`);
@@ -71,12 +73,13 @@ const KEY_CONFIGS: KeyConfig[] = [
     {
         name: 'HEYGEN_API_KEY',
         label: 'HeyGen API key',
-        description: 'Used for AI avatar video generation (the launch video).',
+        requirement: 'optional',
+        description: 'Adds a spoken avatar video that walks you through your finished campaign. Most people can skip this — campaigns are complete without it.',
         helpUrl: 'https://app.heygen.com/settings?nav=API',
         test: async (key) => {
             const url = import.meta.env.DEV
-                ? '/api/heygen/v2/user/remaining_quota'
-                : 'https://api.heygen.com/v2/user/remaining_quota';
+                ? '/api/heygen/v3/users/me'
+                : 'https://api.heygen.com/v3/users/me';
             const res = await fetch(url, {
                 headers: { 'X-Api-Key': key },
             });
@@ -182,7 +185,9 @@ export const Settings: React.FC = () => {
                 <div className="w-full max-w-2xl bg-gray-900 border border-gray-800 rounded-xl p-8 shadow-2xl">
                     <h1 className="text-2xl font-bold mb-2">Settings</h1>
                     <p className="text-gray-400 text-sm mb-6">
-                        Paste API keys to use your own AI providers. Keys are stored in your browser only — never sent anywhere except the providers themselves.
+                        MiCA needs just one key to work — <strong className="text-gray-300">OpenRouter</strong>. The other two add optional extras
+                        (post images, an avatar video) and can be skipped or added any time. Keys are stored in your browser only —
+                        never sent anywhere except the providers themselves.
                     </p>
 
                     {isDemoMode && (
@@ -200,6 +205,15 @@ export const Settings: React.FC = () => {
                                     <div className="flex items-baseline justify-between gap-2">
                                         <div className="flex items-baseline gap-2">
                                             <label className="text-sm font-medium text-gray-300">{config.label}</label>
+                                            {config.requirement === 'required' ? (
+                                                <span className="text-[10px] uppercase tracking-wide font-bold text-[#FF7A00] bg-[#FF7A00]/10 border border-[#FF7A00]/40 rounded px-1.5 py-0.5">
+                                                    Required
+                                                </span>
+                                            ) : (
+                                                <span className="text-[10px] uppercase tracking-wide font-medium text-gray-400 bg-gray-800/60 border border-gray-700 rounded px-1.5 py-0.5">
+                                                    Optional
+                                                </span>
+                                            )}
                                             {source === 'browser' && (
                                                 <span className="text-[10px] uppercase tracking-wide font-medium text-orange-400 bg-orange-950/40 border border-orange-900/60 rounded px-1.5 py-0.5">
                                                     Saved in this browser
@@ -259,7 +273,7 @@ export const Settings: React.FC = () => {
                                     {status.kind === 'error' && (
                                         <div className="flex items-start gap-1.5 text-sm text-red-400">
                                             <X className="w-4 h-4 mt-0.5 shrink-0" />
-                                            <span className="break-all">{status.message}</span>
+                                            <span className="break-words">{status.message}</span>
                                         </div>
                                     )}
                                 </div>

@@ -1,0 +1,90 @@
+# nginx site config for the MiCA Docker image. The nginx image fills in
+# ${NGINX_LOCAL_RESOLVERS} (this machine's DNS servers) when it starts.
+
+# The only Replicate calls the relay forwards. Anything else gets an empty
+# value here and is refused below. Keep in step with public/_redirects.
+map "$request_method:$uri" $replicate_path {
+    default "";
+    "~^GET:/api/replicate/(?<read_path>account|predictions/[A-Za-z0-9]+)$" $read_path;
+    "~^POST:/api/replicate/(?<create_path>models/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/predictions)$" $create_path;
+}
+
+# Per user (their own Replicate token), and a much looser limit per address,
+# because a whole office or a reverse proxy can share one address.
+limit_req_zone $http_authorization zone=relay_token:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=relay_address:10m rate=100r/s;
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Replicate (image generation) doesn't allow calls from a browser, so the
+    # app sends them here and nginx forwards them to https://api.replicate.com/v1,
+    # verifying Replicate's certificate. The destination is fixed and the relay
+    # holds no token of its own: callers must send theirs. The address is looked
+    # up again every few minutes, so a long-running server keeps working if it
+    # changes.
+    location /api/replicate/ {
+        default_type application/json;
+        if ($replicate_path = "") {
+            return 404 '{"detail":"This relay does not forward that request."}';
+        }
+        if ($http_authorization = "") {
+            return 401 '{"detail":"A Replicate API token is required."}';
+        }
+
+        limit_req zone=relay_token burst=40 nodelay;
+        limit_req zone=relay_address burst=200 nodelay;
+        limit_req_status 429;
+        client_max_body_size 1m;
+
+        # Errors from nginx itself, as JSON like Replicate's own.
+        error_page 413 @relay_too_large;
+        error_page 429 @relay_busy;
+        error_page 502 504 @relay_down;
+
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=300s ipv6=off;
+        set $replicate_host api.replicate.com;
+        proxy_pass https://$replicate_host/v1/$replicate_path;
+        proxy_set_header Host $replicate_host;
+        proxy_set_header Cookie "";
+        proxy_hide_header Set-Cookie;
+        proxy_ssl_server_name on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+    }
+    location @relay_too_large {
+        default_type application/json;
+        return 413 '{"detail":"Request too large."}';
+    }
+    location @relay_busy {
+        default_type application/json;
+        return 429 '{"detail":"Too many image requests. Try again shortly."}';
+    }
+    location @relay_down {
+        default_type application/json;
+        return 502 '{"detail":"This server could not reach Replicate."}';
+    }
+
+    # Build assets have content hashes in their names: cache them for a year.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # Single-page app: every other path serves the app (deep links, refreshes).
+    # no-cache makes browsers check for a new version after each redeploy.
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}

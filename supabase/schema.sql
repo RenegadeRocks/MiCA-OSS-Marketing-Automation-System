@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     product_description   text NOT NULL,
     product_document_url  text,
     target_audience       text,
-    launch_date           date NOT NULL,
+    launch_date           date,            -- NULL when the offer has no fixed date
     campaign_start_date   date,
     campaign_end_date     date,
     budget                integer DEFAULT 5000,
@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS campaigns (
     created_at            timestamptz DEFAULT now(),
     updated_at            timestamptz DEFAULT now()
 );
+
+-- Older versions required a launch date, which broke campaigns where the user
+-- answered "no" to "Does it have a date?". No-op on fresh installs.
+ALTER TABLE campaigns ALTER COLUMN launch_date DROP NOT NULL;
 
 CREATE TABLE IF NOT EXISTS email_templates (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -252,17 +256,16 @@ CREATE POLICY "Users manage logs of their campaigns" ON campaign_logs
     USING      (EXISTS (SELECT 1 FROM campaigns WHERE campaigns.id = campaign_logs.campaign_id       AND campaigns.user_id = auth.uid()))
     WITH CHECK (EXISTS (SELECT 1 FROM campaigns WHERE campaigns.id = campaign_logs.campaign_id       AND campaigns.user_id = auth.uid()));
 
--- Waitlist: anonymous visitors INSERT their email; only logged-in users SELECT.
--- (Tighten the SELECT policy to specific admin users in production if needed.)
+-- Waitlist: anonymous visitors INSERT their email; nobody can read it through
+-- the app's API. The project owner reads it in the Supabase dashboard (Table
+-- Editor), which bypasses RLS. Older versions let every logged-in user read
+-- every waitlist email — the DROP below removes that policy on re-run.
 DROP POLICY IF EXISTS "Anyone can join the waitlist" ON waitlist;
 CREATE POLICY "Anyone can join the waitlist" ON waitlist
     FOR INSERT TO anon, authenticated
     WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Authenticated users can read waitlist" ON waitlist;
-CREATE POLICY "Authenticated users can read waitlist" ON waitlist
-    FOR SELECT TO authenticated
-    USING (true);
 
 -- ── Storage buckets ─────────────────────────────────────────────────────────
 -- Three public buckets (videos and images served via public URLs in <video>
@@ -288,42 +291,58 @@ ON CONFLICT (id) DO NOTHING;
 
 -- ── Storage RLS policies ────────────────────────────────────────────────────
 -- The bucket's `public` flag enables public reads via getPublicUrl().
--- These policies let authenticated users upload to and delete from each bucket.
+-- Any logged-in user can upload; only the uploader (Supabase sets owner_id
+-- from the uploader's login) can change or delete a file, so one user can't
+-- remove another user's campaign images or videos.
 
--- Public buckets (uploads + deletes for authenticated users)
+-- Public buckets
 DROP POLICY IF EXISTS "auth can upload campaign assets" ON storage.objects;
 CREATE POLICY "auth can upload campaign assets" ON storage.objects
     FOR INSERT TO authenticated
     WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
 
+-- Postgres only lets a user delete or update rows they can also SELECT, so the
+-- two policies below need this one. Viewing by public link doesn't use it.
+DROP POLICY IF EXISTS "auth can read own campaign assets" ON storage.objects;
+CREATE POLICY "auth can read own campaign assets" ON storage.objects
+    FOR SELECT TO authenticated
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
+
 DROP POLICY IF EXISTS "auth can delete campaign assets" ON storage.objects;
 CREATE POLICY "auth can delete campaign assets" ON storage.objects
     FOR DELETE TO authenticated
-    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
 
 DROP POLICY IF EXISTS "auth can update campaign assets" ON storage.objects;
 CREATE POLICY "auth can update campaign assets" ON storage.objects
     FOR UPDATE TO authenticated
-    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'))
-    WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos'));
+    USING (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text))
+    WITH CHECK (bucket_id IN ('campaign-assets', 'campaign-images', 'campaign-videos') AND owner_id = (select auth.uid()::text));
 
--- Private buckets (read + write for authenticated users only)
+-- Private buckets: each user can only touch files inside their own folder.
+-- The app uploads to '<user_id>/<timestamp>.<ext>', and these policies enforce
+-- that folder convention — user A cannot list, read, or delete user B's
+-- uploaded contact lists or product documents.
+--
+-- NOTE FOR EXISTING INSTALLS: if you applied an older schema.sql (which
+-- granted every logged-in user access to the whole bucket), re-running just
+-- this block in the SQL Editor replaces the old policies with the safe ones.
 DROP POLICY IF EXISTS "auth can manage customer documents" ON storage.objects;
 CREATE POLICY "auth can manage customer documents" ON storage.objects
     FOR ALL TO authenticated
-    USING (bucket_id = 'customer-documents')
-    WITH CHECK (bucket_id = 'customer-documents');
+    USING (bucket_id = 'customer-documents' AND (storage.foldername(name))[1] = auth.uid()::text)
+    WITH CHECK (bucket_id = 'customer-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
 
 DROP POLICY IF EXISTS "auth can manage product documents" ON storage.objects;
 CREATE POLICY "auth can manage product documents" ON storage.objects
     FOR ALL TO authenticated
-    USING (bucket_id = 'product-documents')
-    WITH CHECK (bucket_id = 'product-documents');
+    USING (bucket_id = 'product-documents' AND (storage.foldername(name))[1] = auth.uid()::text)
+    WITH CHECK (bucket_id = 'product-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
 
 -- ============================================================================
 -- Done. Tables, indexes, RLS, and Storage all set up.
 -- Verify by visiting:
 --   • Database → Tables (you should see 10 tables)
 --   • Storage → Buckets (you should see 5 buckets)
---   • Authentication → Policies → storage.objects (5 policies)
+--   • Authentication → Policies → storage.objects (6 policies)
 -- ============================================================================

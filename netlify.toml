@@ -1,0 +1,20 @@
+# Netlify settings, also used by the "Deploy to Netlify" button in the README.
+# Routing rules (the Replicate relay and the single-page-app fallback) live in
+# public/_redirects.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # A real deployment shouldn't offer the demo-mode switch to its users.
+  # Change to "false" if you want the bottom-left Demo Mode toggle back.
+  VITE_HIDE_DEMO_CONTROLS = "true"
+
+# The Deploy button asks for these when someone creates their own copy.
+# AI keys are deliberately not asked for here: anything set at build time is
+# readable by anyone who opens the site. Each user pastes keys in Settings.
+[template.environment]
+  VITE_SUPABASE_URL = "Your Supabase Project URL (Supabase dashboard → Project Settings → API)"
+  VITE_SUPABASE_ANON_KEY = "Your Supabase anon public key (same page)"

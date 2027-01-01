@@ -15,6 +15,16 @@ const PLACEHOLDER_KEY = 'placeholder-anon-key';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || PLACEHOLDER_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || PLACEHOLDER_KEY;
 
+/**
+ * False when the app is running on placeholder credentials (no .env, or the
+ * example values were never replaced). UI uses this to show setup guidance
+ * instead of letting requests fail with a bare "Failed to fetch".
+ */
+export const isSupabaseConfigured =
+    Boolean(import.meta.env.VITE_SUPABASE_URL) &&
+    Boolean(import.meta.env.VITE_SUPABASE_ANON_KEY) &&
+    !String(import.meta.env.VITE_SUPABASE_URL).includes('your-project-ref');
+
 if (
     supabaseUrl === PLACEHOLDER_URL &&
     !import.meta.env.VITE_SUPABASE_URL

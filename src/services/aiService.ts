@@ -19,7 +19,7 @@ function getApiConfig() {
     const apiKey = getApiKey('OPENROUTER_API_KEY');
     const model = import.meta.env.VITE_OPENROUTER_MODEL || "anthropic/claude-opus-4.6";
     if (!apiKey || apiKey.includes('your_openrouter_api_key')) {
-        throw new Error("Missing OpenRouter API Key. Add it via Settings or set VITE_OPENROUTER_API_KEY in .env");
+        throw new Error("No OpenRouter key is set — add one on the Settings page. It powers all of MiCA's campaign writing.");
     }
     return { apiKey, model };
 }

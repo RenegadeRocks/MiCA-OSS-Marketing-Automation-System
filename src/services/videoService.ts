@@ -38,7 +38,7 @@ interface StartVideoOptions {
 export async function startVideo({ prompt }: StartVideoOptions): Promise<string> {
     const apiKey = getApiKey('HEYGEN_API_KEY');
     if (!apiKey) {
-        throw new Error("Missing HeyGen API key. Add it via Settings or set VITE_HEYGEN_API_KEY in .env");
+        throw new Error("No HeyGen key is set — add one on the Settings page to generate the avatar video.");
     }
 
     const response = await fetch(HEYGEN_API_URL, {
@@ -76,7 +76,7 @@ export async function startVideo({ prompt }: StartVideoOptions): Promise<string>
 export async function checkVideoStatus(videoId: string): Promise<VideoStatusResult> {
     const apiKey = getApiKey('HEYGEN_API_KEY');
     if (!apiKey) {
-        throw new Error("Missing HeyGen API key. Add it via Settings or set VITE_HEYGEN_API_KEY in .env");
+        throw new Error("No HeyGen key is set — add one on the Settings page to generate the avatar video.");
     }
 
     const response = await fetch(`${HEYGEN_STATUS_URL}?video_id=${encodeURIComponent(videoId)}`, {
