@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import { MICA_ORANGE, MICA_ORANGE_GLOW } from './constants';
 import { DEMO_MODE_ENABLED } from '../../../data/demoData';
+import { getDateBounds } from './dateBounds';
 import type { NodeDef, FormValues, NodePosition } from './types';
 
 function clamp(value: number, min: number, max: number): number {
@@ -25,14 +26,6 @@ function seededWobble(seed: string) {
   };
 }
 
-function getDateBounds() {
-  const now = new Date();
-  const today = now.toISOString().split('T')[0];
-  const future = new Date(now);
-  future.setFullYear(future.getFullYear() + 1);
-  const maxDate = future.toISOString().split('T')[0];
-  return { today, maxDate };
-}
 
 function isBudgetValid(val: string): boolean {
   if (!val.trim()) return false;
@@ -512,7 +505,7 @@ const DoodleNode: React.FC<DoodleNodeProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => { onValueChange('location', 'Online'); onAdvance(node.id); }}
+                      onClick={() => onChoice(node.id, 'Online')}
                       style={{
                         padding: '14px 38px',
                         borderRadius: 9999,

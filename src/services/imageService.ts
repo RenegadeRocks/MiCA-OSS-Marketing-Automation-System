@@ -1,8 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { getApiKey } from '../lib/apiKeys';
 
-// Dev: hit /api/replicate/* (proxied by vite.config.ts to api.replicate.com).
-// Production: hit Replicate directly. Replicate's API supports browser CORS.
+// Dev: hit /api/replicate/* (proxied by vite.config.ts to api.replicate.com,
+// because Replicate's API does not allow browser CORS).
+// Production: hits Replicate directly, which Replicate's CORS policy blocks
+// unless the host adds a reverse-proxy rule (not yet provided — see roadmap).
+// Failures are per-post and never block campaign generation.
 const REPLICATE_BASE = import.meta.env.DEV
   ? '/api/replicate'
   : 'https://api.replicate.com/v1';
@@ -68,6 +71,10 @@ interface ImageGenerationOptions {
   height?: number;
 }
 
+// Hard ceiling per prediction so one stuck Replicate job can't hang the whole
+// campaign generation loop forever.
+const PREDICTION_TIMEOUT_MS = 3 * 60 * 1000;
+
 async function runPrediction(model: ModelConfig, prompt: string): Promise<string> {
   const apiToken = getApiKey('REPLICATE_API_TOKEN');
   const authHeader = { 'Authorization': `Bearer ${apiToken}` };
@@ -92,8 +99,12 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
 
   let result = await createResponse.json();
 
-  // Poll until completed or failed
-  while (result.status !== 'succeeded' && result.status !== 'failed') {
+  // Poll until the prediction reaches a terminal state, with a hard timeout.
+  const startedAt = Date.now();
+  while (result.status !== 'succeeded' && result.status !== 'failed' && result.status !== 'canceled') {
+    if (Date.now() - startedAt > PREDICTION_TIMEOUT_MS) {
+      throw new Error(`${model.name}: timed out after ${PREDICTION_TIMEOUT_MS / 60000} minutes`);
+    }
     await new Promise(resolve => setTimeout(resolve, 2000));
     const getUrl = import.meta.env.DEV
       ? result.urls.get.replace('https://api.replicate.com/v1', '/api/replicate')
@@ -102,8 +113,8 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
     result = await pollResponse.json();
   }
 
-  if (result.status === 'failed') {
-    throw new Error(`${model.name}: generation failed — ${result.error || 'unknown error'}`);
+  if (result.status === 'failed' || result.status === 'canceled') {
+    throw new Error(`${model.name}: generation ${result.status} — ${result.error || 'unknown error'}`);
   }
 
   return Array.isArray(result.output) ? result.output[0] : result.output;
@@ -114,6 +125,10 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
  * it to Supabase Storage so the URL persists (Replicate URLs expire ~1 hour).
  */
 export async function generateImage({ prompt }: ImageGenerationOptions): Promise<string> {
+  if (!getApiKey('REPLICATE_API_TOKEN')) {
+    throw new Error('No Replicate key is set — add one on the Settings page to generate images.');
+  }
+
   let lastError: Error = new Error('All image generation models failed');
 
   for (const model of IMAGE_MODELS) {

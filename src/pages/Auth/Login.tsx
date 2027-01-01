@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { supabase } from '../../lib/supabase';
+import { supabase, isSupabaseConfigured } from '../../lib/supabase';
+import { friendlyAuthError } from '../../lib/authErrors';
+import { DEMO_CONTROLS_HIDDEN } from '../../data/demoData';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Layout } from '../../components/Layout';
@@ -17,11 +19,10 @@ export const Login: React.FC = () => {
         setLoading(true);
         setError(null);
 
-        // DEMO LOGIN BACKDOOR
-        if (email === 'demo@mica.ai' && password === 'demo123') {
+        // Demo shortcut credentials — disabled on hardened deployments that
+        // hide the demo controls, so users can't get trapped in demo mode.
+        if (!DEMO_CONTROLS_HIDDEN && email === 'demo@mica.ai' && password === 'demo123') {
             localStorage.setItem('mica_demo_mode', 'true');
-            // Store a flag to show the toast after reload
-            localStorage.setItem('show_demo_toast', 'true');
             // Force reload to trigger AuthContext demo logic
             window.location.href = '/create-campaign';
             return;
@@ -36,11 +37,7 @@ export const Login: React.FC = () => {
             if (error) throw error;
             navigate('/create-campaign');
         } catch (err: unknown) {
-            if (err instanceof Error) {
-                setError(err.message);
-            } else {
-                setError('Failed to sign in');
-            }
+            setError(friendlyAuthError(err));
         } finally {
             setLoading(false);
         }
@@ -51,6 +48,16 @@ export const Login: React.FC = () => {
             <div className="flex items-center justify-center min-h-[calc(100vh-12rem)] px-4">
                 <div className="w-full max-w-md bg-gray-900 border border-gray-800 rounded-xl p-8 shadow-2xl">
                     <h2 className="text-2xl font-bold text-center mb-6">Welcome Back</h2>
+
+                    {!isSupabaseConfigured && (
+                        <div className="p-3 mb-6 rounded-lg bg-amber-900/30 border border-amber-800 text-amber-200 text-sm">
+                            <strong>MiCA isn't connected to a database yet</strong>, so logging in won't work.
+                            If you're setting MiCA up: copy <code className="font-mono text-xs">.env.example</code> to{' '}
+                            <code className="font-mono text-xs">.env</code>, fill in your Supabase URL and key
+                            (README step 1–2), and restart the app.
+                            {!DEMO_CONTROLS_HIDDEN && ' To just explore, use the Demo Mode toggle in the bottom-left corner instead.'}
+                        </div>
+                    )}
 
                     <form onSubmit={handleLogin} className="space-y-6">
                         <Input
@@ -81,7 +88,7 @@ export const Login: React.FC = () => {
                             type="submit"
                             className="w-full"
                             isLoading={loading}
-                            disabled={loading}
+                            disabled={loading || !isSupabaseConfigured}
                         >
                             Log In
                         </Button>
@@ -91,11 +98,6 @@ export const Login: React.FC = () => {
                         Don't have an account?{' '}
                         <Link to="/signup" className="text-indigo-400 hover:text-indigo-300 font-medium">
                             Sign Up
-                        </Link>
-                    </div>
-                    <div className="mt-2 text-center text-sm">
-                        <Link to="#" className="text-gray-500 hover:text-gray-400">
-                            Forgot Password?
                         </Link>
                     </div>
                 </div>

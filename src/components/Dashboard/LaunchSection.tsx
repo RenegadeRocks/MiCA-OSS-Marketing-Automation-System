@@ -3,7 +3,7 @@ import { Rocket, AlertTriangle, Upload } from 'lucide-react';
 import Papa from 'papaparse';
 import { Button } from '../ui/Button';
 import { supabase } from '../../lib/supabase';
-import { generateExecutionSchedule, triggerWebhook } from '../../services/executionService';
+import { generateExecutionSchedule, triggerWebhook, isDeliveryConfigured } from '../../services/executionService';
 import { useAnimationContext } from '../../context/AnimationContext';
 
 interface LaunchSectionProps {
@@ -26,6 +26,9 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
     const [error, setError] = useState<string | null>(null);
     const { setMode, setEyeballHidden } = useAnimationContext();
 
+    // Demo campaigns simulate delivery; real campaigns only deliver via n8n.
+    const deliveryConfigured = campaignId.startsWith('demo-') || isDeliveryConfigured('campaign_launched');
+
     // Dialog-local CSV upload state
     const [dialogIsUploading, setDialogIsUploading] = useState(false);
     const [dialogUploadDone, setDialogUploadDone] = useState(false);
@@ -45,7 +48,7 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
             if (campaignId.startsWith('demo-')) {
                 await blastoffWait;
             } else {
-                await Promise.all([
+                const [webhookResult] = await Promise.all([
                     generateExecutionSchedule(campaignId).then(() =>
                         triggerWebhook('campaign_launched', {
                             campaign_id: campaignId,
@@ -55,6 +58,24 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                     ),
                     blastoffWait
                 ]);
+
+                // A configured webhook that fails is a real error — stop and tell
+                // the user, don't pretend the campaign went out. An unconfigured
+                // webhook is fine: the modal already explained nothing auto-sends.
+                if (!webhookResult.success && !webhookResult.notConfigured) {
+                    // generateExecutionSchedule already marked the campaign live;
+                    // undo that so a reload doesn't show it as launched.
+                    const { error: undoError } = await supabase.from('campaigns')
+                        .update({ status: 'plan_ready', launched_at: null })
+                        .eq('id', campaignId);
+                    if (undoError) console.error('Could not undo the launch status:', undoError);
+                    // n8n can fail partway through a workflow, so don't promise
+                    // that nothing was sent.
+                    throw new Error(
+                        `Your delivery service (n8n) didn't accept the launch: ${webhookResult.error}. ` +
+                        "Check in n8n that no messages already went out, then try launching again."
+                    );
+                }
             }
 
             // Rocket is off-screen. Switch page now!
@@ -193,26 +214,40 @@ export const LaunchSection: React.FC<LaunchSectionProps> = ({
                         <div>
                             <h3 className="text-xl font-bold text-white mb-2">Confirm Campaign Launch?</h3>
                             <p className="text-gray-400 leading-relaxed">
-                                {recipientCount > 0
-                                    ? <>Messages will be sent to <strong>{recipientCount} recipients</strong> according to the schedule.</>
-                                    : 'This will start your campaign automation immediately.'
+                                {!deliveryConfigured
+                                    ? 'This marks the campaign as live and builds its day-by-day schedule.'
+                                    : recipientCount > 0
+                                        ? <>Messages will be sent to <strong>{recipientCount} recipients</strong> according to the schedule.</>
+                                        : 'This will start your campaign automation immediately.'
                                 }
                             </p>
                         </div>
                     </div>
 
-                    <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-lg p-4 mb-6 flex gap-3 text-sm text-yellow-200">
-                        <AlertTriangle className="w-5 h-5 text-yellow-500 flex-shrink-0" />
-                        <div>
-                            Once launched, the schedule is locked. You can pause the campaign, but you cannot undo sent messages.
-                            {hasNoContacts && (
-                                <p className="mt-1 text-amber-300">No contacts uploaded — emails and WhatsApp messages won't be sent.</p>
-                            )}
+                    {!deliveryConfigured ? (
+                        <div className="bg-sky-500/10 border border-sky-500/20 rounded-lg p-4 mb-6 flex gap-3 text-sm text-sky-200">
+                            <AlertTriangle className="w-5 h-5 text-sky-400 flex-shrink-0" />
+                            <div>
+                                <strong>Automatic sending isn't connected on this install</strong> — nothing will be emailed or messaged for you.
+                                Your campaign content stays ready here: use the Copy and Download buttons on each email, WhatsApp message,
+                                and post to send them with your own tools. (An administrator can connect n8n to enable automatic delivery.)
+                            </div>
                         </div>
-                    </div>
+                    ) : (
+                        <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-lg p-4 mb-6 flex gap-3 text-sm text-yellow-200">
+                            <AlertTriangle className="w-5 h-5 text-yellow-500 flex-shrink-0" />
+                            <div>
+                                Once launched, the schedule is locked. You can pause the campaign, but you cannot undo sent messages.
+                                {hasNoContacts && (
+                                    <p className="mt-1 text-amber-300">No contacts uploaded — emails and WhatsApp messages won't be sent.</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
-                    {/* Optional CSV upload inside dialog */}
-                    {recipientCount === 0 && (
+                    {/* Optional CSV upload inside dialog — only meaningful when
+                        something will actually deliver to those contacts. */}
+                    {recipientCount === 0 && deliveryConfigured && (
                         <div className="border border-indigo-500/20 rounded-xl p-5 mb-6 bg-indigo-500/5">
                             <p className="text-sm text-gray-300 mb-3">
                                 <span className="text-indigo-300 font-medium">Add customer contacts (optional)</span>

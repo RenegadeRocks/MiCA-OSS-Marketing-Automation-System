@@ -13,8 +13,10 @@ import { CampaignTimeline } from '../../components/Dashboard/CampaignTimeline';
 import { ExecutionLog } from '../../components/Dashboard/ExecutionLog';
 import { generateImage } from '../../services/imageService';
 import { buildImagePrompt } from '../../services/imagePromptBuilder';
-import { pauseCampaign, resumeCampaign, triggerWebhook } from '../../services/executionService';
-import { checkVideoStatus, persistVideoToStorage } from '../../services/videoService';
+import { pauseCampaign, resumeCampaign, triggerWebhook, isDeliveryConfigured } from '../../services/executionService';
+import { checkVideoStatus, persistVideoToStorage, startVideo } from '../../services/videoService';
+import { generateVideoAgentPrompt } from '../../services/videoScript';
+import { hasApiKey } from '../../lib/apiKeys';
 import { DEMO_MODE_ENABLED, DEMO_CAMPAIGN } from '../../data/demoData';
 import { useAnimationContext } from '../../context/AnimationContext';
 
@@ -100,6 +102,11 @@ export const Dashboard: React.FC = () => {
     // of the same MP4 land in Storage (one orphaned). Set true while an
     // upload+update is in flight; both code paths short-circuit if it's true.
     const persistInFlight = useRef(false);
+    const videoStartInFlight = useRef(false);
+
+    // Human-readable note about video-status polling problems (e.g. the HeyGen
+    // key isn't available in this browser), shown inside the VideoPlayer panel.
+    const [videoNotice, setVideoNotice] = useState<string | null>(null);
 
     // Poll for video completion. When heygen_video_id is set, ask HeyGen
     // directly — this works regardless of which session/tab/device started
@@ -117,10 +124,30 @@ export const Dashboard: React.FC = () => {
 
         const videoId = campaign.heygen_video_id;
         const campaignId = campaign.id;
+        const startedAt = campaign.video_started_at;
         let cancelled = false;
+        let consecutiveFailures = 0;
+
+        // Only a job HeyGen never accepted (no video id — e.g. the tab closed
+        // while the script was still being written) can go stale. Once a video
+        // id exists, HeyGen's status is authoritative: a user returning hours
+        // later must still get their finished video.
+        const STALE_AFTER_MS = 15 * 60 * 1000;
+        const isStale = () => !videoId && Boolean(startedAt) && (Date.now() - new Date(startedAt as string).getTime() > STALE_AFTER_MS);
+
+        const markFailed = async (notice: string) => {
+            await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaignId);
+            if (cancelled) return;
+            setVideoNotice(notice);
+            setCampaign(prev => prev ? { ...prev, video_status: 'failed' } : prev);
+        };
 
         const poll = async () => {
             try {
+                if (isStale()) {
+                    await markFailed('The video never got started — the page was probably closed before HeyGen accepted the job. Press Try again to start it.');
+                    return;
+                }
                 if (videoId) {
                     const result = await checkVideoStatus(videoId);
                     if (cancelled) return;
@@ -147,22 +174,35 @@ export const Dashboard: React.FC = () => {
                             video_status: result.status,
                         }).eq('id', campaignId);
                         if (cancelled) return;
+                        if (result.error) setVideoNotice(`HeyGen could not finish the video: "${result.error}".`);
                         setCampaign(prev => prev ? { ...prev, video_status: result.status } : prev);
                     }
                     // pending/processing/unknown → keep polling
+                    consecutiveFailures = 0;
                 } else {
                     const { data } = await supabase
                         .from('campaigns')
-                        .select('video_url, video_status')
+                        .select('video_url, video_status, heygen_video_id')
                         .eq('id', campaignId)
                         .single();
                     if (cancelled) return;
-                    if (data && data.video_status !== 'generating') {
-                        setCampaign(prev => prev ? { ...prev, video_url: data.video_url, video_status: data.video_status } : prev);
+                    if (data && (data.video_status !== 'generating' || data.heygen_video_id)) {
+                        setCampaign(prev => prev ? { ...prev, ...data } : prev);
                     }
                 }
             } catch (err) {
                 console.error('Video status poll error:', err);
+                consecutiveFailures++;
+                const message = err instanceof Error ? err.message : String(err);
+                if (message.includes('No HeyGen key')) {
+                    // The key isn't available in this browser (keys are stored
+                    // per browser). Retrying can never succeed — say so once.
+                    if (!cancelled) setVideoNotice(
+                        "Can't check the video from this browser — the HeyGen key isn't saved here. Add it on the Settings page to resume checking."
+                    );
+                } else if (consecutiveFailures >= 4 && !cancelled) {
+                    setVideoNotice('Having trouble checking the video status — will keep trying in the background.');
+                }
             }
         };
 
@@ -201,6 +241,7 @@ export const Dashboard: React.FC = () => {
                 }
             } else if (result.status === 'failed' || result.status === 'cancelled') {
                 await supabase.from('campaigns').update({ video_status: result.status }).eq('id', campaign.id);
+                if (result.error) setVideoNotice(`HeyGen could not finish the video: "${result.error}".`);
                 setCampaign(prev => prev ? { ...prev, video_status: result.status } : prev);
             }
         } catch (err) {
@@ -225,6 +266,56 @@ export const Dashboard: React.FC = () => {
         } catch (err) {
             console.error('Cancel failed:', err);
             alert(`Cancel failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    };
+
+    // Generate (or retry) the avatar video on demand — used by the skipped and
+    // failed states. Reuses the stored script when there is one; writes a fresh
+    // one otherwise (e.g. the campaign was created before a HeyGen key existed).
+    const generateVideoNow = async () => {
+        if (!campaign?.id || DEMO_MODE_ENABLED()) return;
+        if (!hasApiKey('HEYGEN_API_KEY')) {
+            alert('Add your HeyGen key on the Settings page first, then come back and try again.');
+            return;
+        }
+        // A double-click would otherwise start (and bill) two videos.
+        if (videoStartInFlight.current) return;
+        videoStartInFlight.current = true;
+        setVideoNotice(null);
+        try {
+            // Clear the previous job's id so the poller doesn't re-check the old
+            // failed/cancelled video and flip this new attempt back to failed.
+            const startedAt = new Date().toISOString();
+            const { error: saveError } = await supabase.from('campaigns').update({
+                video_status: 'generating',
+                video_started_at: startedAt,
+                heygen_video_id: null,
+            }).eq('id', campaign.id);
+            // Stop before the paid call if the database can't record the job.
+            if (saveError) throw new Error(saveError.message);
+            setCampaign(prev => prev ? { ...prev, video_status: 'generating', video_started_at: startedAt, heygen_video_id: undefined } : prev);
+
+            let script = campaign.video_script;
+            if (!script) {
+                script = await generateVideoAgentPrompt({
+                    creator_name: campaign.creator_name as string | undefined,
+                    product_name: campaign.product_name,
+                    strategy_summary: campaign.marketing_plan?.strategy_summary,
+                    recommended_channels: campaign.recommended_channels,
+                });
+                await supabase.from('campaigns').update({ video_script: script }).eq('id', campaign.id);
+            }
+
+            const videoId = await startVideo({ prompt: script });
+            await supabase.from('campaigns').update({ heygen_video_id: videoId }).eq('id', campaign.id);
+            setCampaign(prev => prev ? { ...prev, video_script: script, heygen_video_id: videoId } : prev);
+        } catch (err) {
+            console.error('Video generation failed:', err);
+            await supabase.from('campaigns').update({ video_status: 'failed' }).eq('id', campaign.id);
+            setCampaign(prev => prev ? { ...prev, video_status: 'failed' } : prev);
+            alert(`Couldn't start the video: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            videoStartInFlight.current = false;
         }
     };
 
@@ -328,7 +419,8 @@ export const Dashboard: React.FC = () => {
 
         } catch (error) {
             console.error("Failed to regenerate image:", error);
-            alert("Failed to generate image. Please try again.");
+            const message = error instanceof Error ? error.message : 'unknown error';
+            alert(`Couldn't generate the image: ${message}`);
         } finally {
             setGeneratingImageId(null);
         }
@@ -337,16 +429,28 @@ export const Dashboard: React.FC = () => {
     const handleSendTest = async (assetId: string, type: 'email' | 'whatsapp', content: EmailTemplate | WhatsAppMessage) => {
         setSendingTest(assetId);
         try {
-            await triggerWebhook('send_test', {
+            const result = await triggerWebhook('send_test', {
                 campaign_id: campaign?.id,
                 action: 'send_test',
                 type,
                 content
             });
-            alert("Test sent successfully!");
+            if (result.success) {
+                alert(result.simulated
+                    ? "Demo mode: this is where a real test message would go out. Nothing was sent."
+                    : "Test sent successfully!");
+            } else if (result.notConfigured) {
+                alert(
+                    "Test sending isn't set up on this install — no email/WhatsApp service is connected, so nothing was sent.\n\n" +
+                    "Use the Copy button to paste this content into your own email or WhatsApp instead. " +
+                    "(An administrator can connect n8n to enable test sending.)"
+                );
+            } else {
+                alert(`Couldn't send the test: ${result.error || 'unknown error'}. Nothing was sent.`);
+            }
         } catch (error) {
             console.error("Test send failed:", error);
-            alert("Failed to send test.");
+            alert("Couldn't send the test — nothing was sent. Please try again.");
         } finally {
             setSendingTest(null);
         }
@@ -1239,20 +1343,41 @@ export const Dashboard: React.FC = () => {
         </div>
     );
 
-    const renderSocial = () => (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in">
-            {socialPosts.filter(p => p.post_type !== 'story').map((post) => (
-                <SocialPostCard
-                    key={post.id}
-                    post={post}
-                    onGenerateImage={handleGenerateImage}
-                    generatingImageId={generatingImageId}
-                    onCopy={handleCopy}
-                    copiedId={copiedId}
-                />
-            ))}
-        </div>
-    );
+    const renderSocial = () => {
+        const postsShown = socialPosts.filter(p => p.post_type !== 'story');
+        const missingImages = postsShown.some(p => !p.image_url);
+        const noImageKey = !DEMO_MODE_ENABLED() && !hasApiKey('REPLICATE_API_TOKEN');
+        return (
+            <div className="animate-in fade-in">
+                {missingImages && noImageKey && (
+                    <div className="bg-indigo-500/10 border border-indigo-500/20 rounded-lg p-4 mb-6 text-sm text-indigo-200">
+                        <strong>Images weren't generated for this campaign</strong> because no Replicate key is set.
+                        The captions and hashtags below are ready to use as they are — or add a Replicate key on the
+                        Settings page and press "Generate Image" on any post.
+                    </div>
+                )}
+                {missingImages && !noImageKey && !DEMO_MODE_ENABLED() && (
+                    <div className="bg-indigo-500/10 border border-indigo-500/20 rounded-lg p-4 mb-6 text-sm text-indigo-200">
+                        <strong>Some posts don't have an image yet</strong> — image generation didn't succeed for them.
+                        Press "Generate Image" on a post to try again; if it keeps failing, check your Replicate key and
+                        credit on the Settings page. The captions and hashtags are ready to use either way.
+                    </div>
+                )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {postsShown.map((post) => (
+                        <SocialPostCard
+                            key={post.id}
+                            post={post}
+                            onGenerateImage={handleGenerateImage}
+                            generatingImageId={generatingImageId}
+                            onCopy={handleCopy}
+                            copiedId={copiedId}
+                        />
+                    ))}
+                </div>
+            </div>
+        );
+    };
 
     const renderVideoAd = () => {
         if (!campaign.recommended_channels.includes('video_ad')) {
@@ -1261,7 +1386,7 @@ export const Dashboard: React.FC = () => {
                     <Video className="w-12 h-12 text-gray-700 mb-4" />
                     <h3 className="text-white font-medium text-lg mb-2">Video Ads Not Recommended</h3>
                     <p className="text-gray-400 max-w-md">
-                        Based on your budget of â‚¹{campaign.budget}, we recommend focusing on organic channels first. Increase budget to â‚¹25,000+ to unlock video ads.
+                        Based on your budget of ₹{campaign.budget}, we recommend focusing on organic channels first. Increase budget to ₹25,000+ to unlock video ads.
                     </p>
                 </div>
             );
@@ -1275,27 +1400,15 @@ export const Dashboard: React.FC = () => {
                     videoStartedAt={campaign.video_started_at}
                     onCheckNow={checkVideoNow}
                     onCancel={campaign.heygen_video_id ? cancelVideoNow : undefined}
-                    description="This is your main campaign video ad, optimized for Instagram Reels and YouTube Shorts."
+                    onGenerate={DEMO_MODE_ENABLED() ? undefined : generateVideoNow}
+                    notice={videoNotice ?? undefined}
+                    description="A spoken walkthrough of this campaign, presented by an AI avatar."
                     script={campaign.video_script}
                     showScript={true}
                 />
             </div>
         );
     };
-
-    const renderVideoAdsPlaceholder = () => (
-        <div className="flex flex-col items-center justify-center p-12 bg-gray-900 rounded-xl border border-gray-800 text-center mb-8 shadow-[0_0_30px_rgba(255,122,0,0.15)] relative overflow-hidden group">
-            <div className="absolute inset-0 bg-gradient-to-tr from-[#FF7A00]/5 to-purple-500/5 blur-2xl z-0 group-hover:from-[#FF7A00]/10 transition-all duration-700"></div>
-            <div className="w-16 h-16 bg-[#FF7A00]/10 border border-[#FF7A00]/30 rounded-full flex items-center justify-center mb-6 z-10 box-shadow-[0_0_15px_rgba(255,122,0,0.4)]">
-                <Video className="w-8 h-8 text-[#FF7A00]" />
-            </div>
-            <h3 className="text-white font-bold text-2xl mb-3 z-10">Video Advertisements</h3>
-            <p className="text-gray-300 max-w-md mb-8 z-10 text-lg">
-                Coming soon. Be ready for the awesomeness! ✨
-            </p>
-            <Button variant="outline" disabled className="z-10 border-[#FF7A00]/50 text-[#FF7A00] bg-[#FF7A00]/5">In Development</Button>
-        </div>
-    );
 
     // Determine which tabs to show based on state
     // If Live, show "Campaign Live" first
@@ -1306,8 +1419,7 @@ export const Dashboard: React.FC = () => {
         { id: 'whatsapp', label: 'WhatsApp', icon: MessageSquare, show: true },
         { id: 'social', label: 'Instagram', icon: Instagram, show: true },
         { id: 'video_ad', label: 'Video Ad', icon: Video, show: campaign.recommended_channels.includes('video_ad') },
-        { id: 'execution_log', label: 'Execution Log', icon: LayoutDashboard, show: true }, // Always show log
-        { id: 'video_ads_placeholder', label: 'Video Advertisements', icon: Video, show: true }
+        { id: 'execution_log', label: 'Execution Log', icon: LayoutDashboard, show: true } // Always show log
     ];
 
     return (
@@ -1381,13 +1493,15 @@ export const Dashboard: React.FC = () => {
                     {/* LEFT PANEL - SCROLLABLE */}
                     <div className="border-r border-gray-800 bg-transparent overflow-y-auto p-6 custom-scrollbar">
                         <div className="mb-8">
-                            <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-4">Campaign Video</h3>
+                            <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-4">Campaign Walkthrough Video</h3>
                             <VideoPlayer
                                 videoUrl={campaign.video_url}
                                 videoStatus={campaign.video_status}
                                 videoStartedAt={campaign.video_started_at}
                                 onCheckNow={checkVideoNow}
                                 onCancel={campaign.heygen_video_id ? cancelVideoNow : undefined}
+                                onGenerate={DEMO_MODE_ENABLED() ? undefined : generateVideoNow}
+                                notice={videoNotice ?? undefined}
                                 script={campaign.video_script}
                             />
                         </div>
@@ -1475,6 +1589,13 @@ export const Dashboard: React.FC = () => {
 
                                 {activeTab === 'campaign_live' && isLive && (
                                     <div className="animate-fade-in">
+                                        {!DEMO_MODE_ENABLED() && !isDeliveryConfigured('campaign_launched') && (
+                                            <div className="bg-sky-500/10 border border-sky-500/20 rounded-lg p-4 mb-6 text-sm text-sky-200">
+                                                <strong>Automatic sending isn't connected on this install</strong> — the schedule below is
+                                                your plan, and nothing is sent for you. Copy or download each asset from its tab to send
+                                                it with your own tools, or ask your administrator to connect n8n.
+                                            </div>
+                                        )}
                                         <CampaignTimeline
                                             campaignId={campaign.id}
                                             startDate={campaign.campaign_start_date || new Date().toISOString()}
@@ -1488,7 +1609,6 @@ export const Dashboard: React.FC = () => {
                                 {activeTab === 'whatsapp' && <div className="animate-fade-in">{renderWhatsApp()}</div>}
                                 {activeTab === 'social' && <div className="animate-fade-in">{renderSocial()}</div>}
                                 {activeTab === 'video_ad' && <div className="animate-fade-in">{renderVideoAd()}</div>}
-                                {activeTab === 'video_ads_placeholder' && <div className="animate-fade-in">{renderVideoAdsPlaceholder()}</div>}
                                 {activeTab === 'execution_log' && <div className="animate-fade-in"><ExecutionLog campaignId={campaign.id} /></div>}
                             </div>
                         </div>

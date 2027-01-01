@@ -41,7 +41,6 @@ This creates `supabase/functions/heygen-webhook/index.ts`. Replace its contents 
 
 ```ts
 // supabase/functions/heygen-webhook/index.ts
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const supabase = createClient(
@@ -51,16 +50,28 @@ const supabase = createClient(
 
 const WEBHOOK_SECRET = Deno.env.get('HEYGEN_WEBHOOK_SECRET');
 
-serve(async (req) => {
-  // Verify the shared secret HeyGen sends with each call.
-  const incomingSecret = req.headers.get('x-heygen-signature');
-  if (!WEBHOOK_SECRET || incomingSecret !== WEBHOOK_SECRET) {
+// HeyGen signs the raw request body with HMAC-SHA256 and sends the hex digest
+// in the `signature` header. crypto.subtle.verify compares in constant time.
+async function isFromHeyGen(rawBody: string, signature: string | null): Promise<boolean> {
+  if (!WEBHOOK_SECRET || !signature || !/^[0-9a-f]{64}$/i.test(signature)) return false;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw', encoder.encode(WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'],
+  );
+  const digest = Uint8Array.from(signature.match(/../g)!, (hex) => parseInt(hex, 16));
+  return crypto.subtle.verify('HMAC', key, digest, encoder.encode(rawBody));
+}
+
+Deno.serve(async (req) => {
+  // Verify before parsing: re-serialized JSON would not match the signature.
+  const rawBody = await req.text();
+  if (!(await isFromHeyGen(rawBody, req.headers.get('signature')))) {
     return new Response('Unauthorized', { status: 401 });
   }
 
   let body: { event_type?: string; event_data?: { video_id?: string; url?: string } };
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return new Response('Bad JSON', { status: 400 });
   }
@@ -101,20 +112,13 @@ serve(async (req) => {
 
 > **Note:** This handler writes the HeyGen URL straight to `video_url`. HeyGen URLs expire after a TTL (typically 7–30 days). For permanent storage, the Edge Function would also need to download the MP4 and upload it to the `campaign-videos` bucket. The simplest pattern is to leave that to the existing client-side `persistVideoToStorage` — the Dashboard's poll loop will run the upload the first time someone opens the campaign after webhook fires. Slightly more code; same result.
 
-## Step 2 — Set the secret and deploy
+## Step 2 — Deploy the function
 
 ```bash
-# Generate a random secret
-openssl rand -hex 32
-
-# Save it as a Supabase Function secret
-supabase secrets set HEYGEN_WEBHOOK_SECRET=<the-secret-from-above>
-
-# Deploy
 supabase functions deploy heygen-webhook --no-verify-jwt
 ```
 
-The `--no-verify-jwt` flag is important: HeyGen doesn't send Supabase auth tokens; we authenticate with our own shared secret instead.
+The `--no-verify-jwt` flag is important: HeyGen doesn't send Supabase auth tokens; the function checks HeyGen's signature instead. Until you set the secret in Step 3 it rejects every call.
 
 The function URL will be:
 
@@ -124,11 +128,20 @@ https://<your-project-ref>.supabase.co/functions/v1/heygen-webhook
 
 ## Step 3 — Register the webhook with HeyGen
 
-HeyGen's webhook configuration UI is at: https://app.heygen.com/settings → **Webhooks** (or call `POST /v1/webhook/endpoint.add` directly). Create an endpoint with:
+```bash
+curl -X POST https://api.heygen.com/v3/webhooks/endpoints \
+  -H "X-Api-Key: $HEYGEN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "<the function URL from Step 2>", "events": ["avatar_video.success", "avatar_video.fail"]}'
+```
 
-- **URL:** the function URL from Step 2
-- **Events:** `avatar_video.success`, `avatar_video.fail`
-- **Secret / signature header:** the same secret you set in Step 2 (HeyGen will include this in every request as the `x-heygen-signature` header)
+The response includes a `secret` starting with `whsec_`. HeyGen generates it and shows it only once, so save it straight away:
+
+```bash
+supabase secrets set HEYGEN_WEBHOOK_SECRET=<the whsec_ secret from the response>
+```
+
+> **Not yet confirmed with a live account:** MiCA's videos come from HeyGen's Video Agent, and HeyGen also lists `video_agent.success` and `video_agent.fail` events without documenting their contents. If the `avatar_video.*` events never arrive, polling still completes the campaign.
 
 ## Step 4 — Disable polling on the client (optional)
 
@@ -148,8 +161,8 @@ Do **not** remove the polling loop entirely — keep it as a fallback so a misse
 
 | Symptom | Likely cause |
 |---|---|
-| `401 Unauthorized` in function logs | `x-heygen-signature` header doesn't match `HEYGEN_WEBHOOK_SECRET`. Double-check the secret in both places. |
-| Function returns 200 but the campaign never updates | Check `heygen_video_id` actually matches what HeyGen sends. Run `select id, heygen_video_id from campaigns where heygen_video_id is not null;` in Supabase SQL Editor. |
+| `401 Unauthorized` in function logs | The `signature` header doesn't match `HEYGEN_WEBHOOK_SECRET`. Check that you saved the `whsec_` secret from Step 3; rotating it in HeyGen invalidates the old one immediately. |
+| Function returns 200 but the campaign never updates | Check `heygen_video_id` actually matches what HeyGen sends. Run `select id, heygen_video_id from campaigns where heygen_video_id is not null;` in Supabase SQL Editor. A value starting with `session:` means HeyGen hadn't assigned a video id when the job was accepted, so the webhook can't match it; polling completes that campaign. |
 | Webhook never fires at all | HeyGen's webhook config might be paused; check the Webhooks page in HeyGen dashboard. Some plan tiers have webhook delivery disabled. |
 | `video_url` is null after webhook | HeyGen sometimes sends success events without the URL on the first delivery. Polling will pick it up on the next run. |
 
