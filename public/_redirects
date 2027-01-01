@@ -1,6 +1,11 @@
 # Relay for Replicate (image generation): its API doesn't allow calls from a
-# browser, so the app sends them here and Netlify forwards them.
-/api/replicate/*  https://api.replicate.com/v1/:splat  200
+# browser, so the app sends them here and Netlify forwards them. Only the calls
+# MiCA makes are forwarded, always to Replicate, and each one carries the
+# user's own token. Keep in step with docker/nginx.conf.template.
+/api/replicate/account  https://api.replicate.com/v1/account  200
+/api/replicate/predictions/:id  https://api.replicate.com/v1/predictions/:id  200
+/api/replicate/models/:owner/:name/predictions  https://api.replicate.com/v1/models/:owner/:name/predictions  200
+/api/replicate/*  /index.html  404
 
 # Single-page app: every other path serves the app (deep links, refreshes).
 /*  /index.html  200

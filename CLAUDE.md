@@ -36,7 +36,7 @@ Don't read `import.meta.env` directly for AI keys; always go through `getApiKey(
 
 ### Replicate relay (CORS workaround)
 
-Replicate's API blocks browser CORS, so the app always calls the same-origin path `/api/replicate/*`, which must be forwarded to `https://api.replicate.com/v1/*`. The relay is defined in three places that must stay in sync: `vite.config.ts` (`server.proxy`, also used by `vite preview`), `public/_redirects` (Netlify) and `docker/nginx.conf.template` (Docker). A host without it serves `index.html` for that path; `isRelayResponse()` in `imageService.ts` detects that and shows `RELAY_MISSING_MESSAGE`.
+Replicate's API blocks browser CORS, so the app always calls the same-origin path `/api/replicate/*`, which must be forwarded to `https://api.replicate.com/v1/*`. On Netlify and Docker it forwards only the calls MiCA makes (account check, create prediction, read prediction), always to Replicate and with the caller's own token, so it can't be used as an open proxy. A new Replicate call needs a new rule. The relay is defined in three places that must stay in sync: `vite.config.ts` (`server.proxy`, also used by `vite preview`), `public/_redirects` (Netlify) and `docker/nginx.conf.template` (Docker). A host without it serves `index.html` for that path; `isRelayMissing()` in `imageService.ts` detects that and shows `RELAY_MISSING_MESSAGE`.
 
 OpenRouter, HeyGen, `replicate.delivery` and HeyGen's file CDN all allow browser CORS (checked with preflight requests). HeyGen is only proxied in dev (`/api/heygen`) and called directly in production builds. If you add a provider that blocks CORS, add a relay in all three places.
 

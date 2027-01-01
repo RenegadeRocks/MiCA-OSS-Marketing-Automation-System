@@ -4,7 +4,7 @@ import { getApiKey } from '../lib/apiKeys';
 // Replicate's API doesn't allow browser (CORS) calls, so every request goes to
 // a same-site relay at /api/replicate → https://api.replicate.com/v1. The relay
 // is provided by vite.config.ts (dev + preview), public/_redirects (Netlify)
-// and docker/nginx.conf (Docker). Failures are per-post and never block
+// and docker/nginx.conf.template (Docker). Failures are per-post and never block
 // campaign generation.
 export const REPLICATE_BASE = '/api/replicate';
 
@@ -13,9 +13,13 @@ export const RELAY_MISSING_MESSAGE =
   'Hosted copies of MiCA need the /api/replicate rule described in the README ' +
   '(the Netlify and Docker setups include it).';
 
-// A host without the relay answers with the app's own HTML page instead of
-// Replicate's JSON.
-export const isRelayResponse = (res: Response) =>
+// A host without the relay answers with a web page (or a 404/405) instead of
+// Replicate's JSON. Busy and server errors can also be web pages, but they mean
+// the relay is there and having trouble.
+export const isRelayMissing = (res: Response) =>
+  !isJson(res) && res.status !== 429 && res.status < 500;
+
+const isJson = (res: Response) =>
   (res.headers.get('content-type') || '').includes('json');
 
 interface ModelConfig {
@@ -101,7 +105,7 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
 
-  if (!isRelayResponse(createResponse)) {
+  if (isRelayMissing(createResponse)) {
     throw new Error(RELAY_MISSING_MESSAGE);
   }
   if (!createResponse.ok) {
@@ -117,8 +121,16 @@ async function runPrediction(model: ModelConfig, prompt: string): Promise<string
       throw new Error(`${model.name}: timed out after ${PREDICTION_TIMEOUT_MS / 60000} minutes`);
     }
     await new Promise(resolve => setTimeout(resolve, 2000));
-    const getUrl = result.urls.get.replace('https://api.replicate.com/v1', REPLICATE_BASE);
-    const pollResponse = await fetch(getUrl, { headers: authHeader });
+    // A dropped connection or a busy server doesn't mean the image failed, so
+    // keep waiting for it: moving on would pay for a second one.
+    const pollResponse = await fetch(`${REPLICATE_BASE}/predictions/${result.id}`, {
+      headers: authHeader,
+    }).catch(() => null);
+    if (!pollResponse || pollResponse.status === 429 || pollResponse.status >= 500) continue;
+    if (isRelayMissing(pollResponse)) throw new Error(RELAY_MISSING_MESSAGE);
+    if (!pollResponse.ok) {
+      throw new Error(`${model.name}: HTTP ${pollResponse.status} while waiting for the image`);
+    }
     result = await pollResponse.json();
   }
 

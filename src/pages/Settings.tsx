@@ -10,7 +10,7 @@ import {
     clearAllApiKeys,
     hasStoredKey,
 } from '../lib/apiKeys';
-import { REPLICATE_BASE, RELAY_MISSING_MESSAGE, isRelayResponse } from '../services/imageService';
+import { REPLICATE_BASE, RELAY_MISSING_MESSAGE, isRelayMissing } from '../services/imageService';
 
 type KeySource = 'browser' | 'env' | 'unset';
 
@@ -63,7 +63,7 @@ const KEY_CONFIGS: KeyConfig[] = [
             const res = await fetch(`${REPLICATE_BASE}/account`, {
                 headers: { Authorization: `Bearer ${key}` },
             });
-            if (!isRelayResponse(res)) throw new Error(RELAY_MISSING_MESSAGE);
+            if (isRelayMissing(res)) throw new Error(RELAY_MISSING_MESSAGE);
             if (!res.ok) {
                 const body = await res.text().catch(() => '');
                 throw new Error(`HTTP ${res.status}${body ? ` — ${body.slice(0, 120)}` : ''}`);
@@ -78,8 +78,8 @@ const KEY_CONFIGS: KeyConfig[] = [
         helpUrl: 'https://app.heygen.com/settings?nav=API',
         test: async (key) => {
             const url = import.meta.env.DEV
-                ? '/api/heygen/v2/user/remaining_quota'
-                : 'https://api.heygen.com/v2/user/remaining_quota';
+                ? '/api/heygen/v3/users/me'
+                : 'https://api.heygen.com/v3/users/me';
             const res = await fetch(url, {
                 headers: { 'X-Api-Key': key },
             });

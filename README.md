@@ -140,7 +140,7 @@ MiCA is now running at `http://<your-server>:8080`. Set `MICA_PORT` in `.env` to
 MiCA is a static site: `npm run build` writes it to `dist/`. Your host needs two rules:
 
 1. Serve `index.html` for any path that isn't a file, so links like `/campaigns` work on refresh.
-2. Forward `/api/replicate/*` to `https://api.replicate.com/v1/*`. Replicate refuses calls made directly from a browser, so the site relays them.
+2. Forward `/api/replicate/*` to `https://api.replicate.com/v1/*`. Replicate refuses calls made directly from a browser, so the site relays them. Forward only the three paths in the examples below, and never add a Replicate token of your own to the rule, or anyone could spend your credit.
 
 Without rule 2, everything works except AI images, and the Settings page explains what's missing. [`docker/nginx.conf.template`](./docker/nginx.conf.template) and [`public/_redirects`](./public/_redirects) are working examples.
 

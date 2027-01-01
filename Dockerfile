@@ -27,9 +27,12 @@ ARG VITE_N8N_SEND_TEST_EMAIL_WEBHOOK
 # can be read by anyone who opens it. Each user adds their keys in Settings.
 RUN npm run build
 
-FROM nginx:1.27-alpine
+# This variant of the official nginx image runs as a non-root user on port 8080.
+FROM nginxinc/nginx-unprivileged:stable-alpine
 # Lets the config look up Replicate's address with this machine's DNS servers.
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1

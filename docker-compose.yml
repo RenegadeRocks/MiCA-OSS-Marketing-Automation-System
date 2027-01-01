@@ -20,5 +20,12 @@ services:
         # AI keys are deliberately not passed: anything baked into the site can
         # be read by anyone who opens it. Each user adds their keys in Settings.
     ports:
-      - "${MICA_PORT:-8080}:80"
+      - "${MICA_PORT:-8080}:8080"
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /etc/nginx/conf.d:uid=101,gid=101
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
